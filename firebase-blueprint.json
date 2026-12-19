@@ -1,0 +1,505 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account profile containing PII (email) and optional handle/User ID. Strictly owner-read and owner-write.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "userIdLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "statusText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "aiProtectionEnabled": {
+          "type": "boolean"
+        },
+        "popupAlertsEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "aiProtectionEnabled", "popupAlertsEnabled", "createdAt", "updatedAt"]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Non-PII public directory entry used for searching users by User ID or display name, online presence, and chat headers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "userIdLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "searchName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "emailHash": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "statusText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "searchName", "emailHash", "photoURL", "isOnline", "lastSeenAt", "createdAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Owner-only app-level and per-chat protection settings persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatRiskDetection": {
+          "type": "boolean"
+        },
+        "deepfakeDetection": {
+          "type": "boolean"
+        },
+        "threatNotifications": {
+          "type": "boolean"
+        },
+        "chatProtections": {
+          "type": "object",
+          "description": "Map of chatId -> boolean enabling/disabling AI chat protection per conversation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "chatRiskDetection", "deepfakeDetection", "threatNotifications", "chatProtections", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "1-on-1 friend request with deterministic ID fromUid_toUid preventing duplicate requests.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUserId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "toUserId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "fromDisplayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "toDisplayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "fromPhotoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "toPhotoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestId", "fromUid", "toUid", "fromUserId", "toUserId", "fromDisplayName", "toDisplayName", "fromPhotoURL", "toPhotoURL", "note", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted friendship between two users with canonical sorted document ID userA_userB.",
+      "type": "object",
+      "properties": {
+        "friendshipId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Strictly 2 sorted participant UIDs."
+        },
+        "userA": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userB": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdFromRequestId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["friendshipId", "participants", "userA", "userB", "createdFromRequestId", "createdAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Canonical 1-on-1 chat room with sorted document ID participantA_participantB and per-participant read timestamps.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Strictly 2 participant UIDs."
+        },
+        "participantA": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantB": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastMessage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastMessageRiskLevel": {
+          "type": "string",
+          "enum": ["safe", "low", "medium", "high"]
+        },
+        "participantALastReadAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "participantBLastReadAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["chatId", "participants", "participantA", "participantB", "lastMessage", "lastMessageSenderId", "lastMessageRiskLevel", "createdAt", "updatedAt"]
+    },
+    "ChatRoomMessage": {
+      "title": "ChatRoomMessage",
+      "description": "Real-time message document inside a 1-on-1 chat room subcollection.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "attachmentType": {
+          "type": "string",
+          "enum": ["none", "file", "image"]
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["safe", "low", "medium", "high"]
+        },
+        "riskReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "riskAdvice": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messageId", "chatId", "senderId", "text", "attachmentType", "attachmentName", "riskLevel", "riskReason", "riskAdvice", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Existing legacy 1-on-1 conversation record retained for backward compatibility.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "participantA": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantB": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageRiskLevel": { "type": "string", "enum": ["safe", "low", "medium", "high"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "participants", "participantA", "participantB", "lastMessage", "lastMessageSenderId", "lastMessageRiskLevel", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Existing legacy conversation message retained for backward compatibility.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachmentType": { "type": "string", "enum": ["none", "file", "image"] },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "riskLevel": { "type": "string", "enum": ["safe", "low", "medium", "high"] },
+        "riskReason": { "type": "string", "maxLength": 500 },
+        "riskAdvice": { "type": "string", "maxLength": 500 },
+        "riskCategories": { "type": "array" },
+        "detectionSource": { "type": "string", "enum": ["rule_based", "simulated"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "conversationId", "senderId", "text", "attachmentType", "attachmentName", "riskLevel", "riskReason", "riskAdvice", "riskCategories", "detectionSource", "createdAt"]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Receiver-scoped cyber threat alert record retained for backward compatibility.",
+      "type": "object",
+      "properties": {
+        "alertId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "riskLevel": { "type": "string", "enum": ["low", "medium", "high"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "advice": { "type": "string", "maxLength": 500 },
+        "messagePreview": { "type": "string", "maxLength": 300 },
+        "categories": { "type": "array" },
+        "status": { "type": "string", "enum": ["unread", "acknowledged", "dismissed"] },
+        "detectionSource": { "type": "string", "enum": ["rule_based", "simulated"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["alertId", "userId", "conversationId", "messageId", "senderId", "senderName", "riskLevel", "reason", "advice", "messagePreview", "categories", "status", "detectionSource", "createdAt"]
+    },
+    "Call": {
+      "title": "Call",
+      "description": "WebRTC 1-on-1 voice/video call signaling document strictly accessible to caller and receiver.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "callerPhotoURL": { "type": "string", "maxLength": 500 },
+        "receiverName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "receiverPhotoURL": { "type": "string", "maxLength": 500 },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "ended", "busy", "missed"] },
+        "offer": { "type": "object", "description": "WebRTC SDP offer { type: 'offer', sdp: string }" },
+        "answer": { "type": "object", "description": "WebRTC SDP answer { type: 'answer', sdp: string }" },
+        "endReason": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "callerUid", "receiverUid", "participants", "callerName", "callerPhotoURL", "receiverName", "receiverPhotoURL", "callType", "status", "offer", "createdAt", "updatedAt"]
+    },
+    "CallIceCandidate": {
+      "title": "CallIceCandidate",
+      "description": "Append-only WebRTC ICE candidate document scoped to caller or receiver subcollection.",
+      "type": "object",
+      "properties": {
+        "candidate": { "type": "string", "maxLength": 2048 },
+        "sdpMid": { "type": "string", "maxLength": 64 },
+        "sdpMLineIndex": { "type": "number" },
+        "usernameFragment": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["candidate", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private account record containing PII (email) and personal User ID."
+    },
+    "/userDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Non-PII public profile directory for User ID search and presence."
+    },
+    "/userSettings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Owner-only app-level and per-chat protection settings."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests scoped strictly to sender and receiver."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Accepted friendships scoped strictly to both participants."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Canonical 1-on-1 chat rooms with read-receipt timestamps."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatRoomMessage" },
+      "description": "Real-time messages inside a chat room gated by parent participants."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Legacy conversation metadata retained without breaking existing data."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Legacy conversation messages retained without breaking existing data."
+    },
+    "/securityAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SecurityAlert" },
+      "description": "Receiver-only AI Human Firewall alert records."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/Call" },
+      "description": "1-on-1 WebRTC voice and video call signaling documents."
+    },
+    "/calls/{callId}/offerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallIceCandidate" },
+      "description": "Caller ICE candidates readable only by call participants."
+    },
+    "/calls/{callId}/answerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallIceCandidate" },
+      "description": "Receiver ICE candidates readable only by call participants."
+    }
+  }
+}

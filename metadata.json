@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix CyberRescue",
+  "description": "Interactive real-time chat app prototype with an AI Human Firewall that detects cyber scams during conversations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
