@@ -14,6 +14,173 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const SENTINEL_API_URL = (process.env.SENTINEL_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
 const MODEL_NAME = 'gemini-3.5-flash-lite';
+const DEEPFAKE_VISION_MODEL = (process.env.DEEPFAKE_VISION_MODEL || 'gemini-2.5-flash').trim();
+const CLOUD_DF_MIN_INTERVAL_MS = 2200;
+const CLOUD_DF_WINDOW_SIZE = 4;
+const CLOUD_DF_REQUIRED_HITS = 3;
+const CLOUD_DF_HIGH_RISK_THRESHOLD = 68;
+const CLOUD_DF_MIN_CONFIDENCE = 0.65;
+const CLOUD_DF_MIN_SUSTAINED_SEC = 4.0;
+const CLOUD_DF_SESSION_TTL_MS = 5 * 60 * 1000;
+
+interface CloudDeepfakeSession {
+  lastCheckedAt: number;
+  lastActiveAt: number;
+  firstSuspectAt: number | null;
+  recentValid: Array<{ score: number; confidence: number }>;
+  confirmed: boolean;
+  confirmedScore: number | null;
+  confirmedThreatType: string;
+  confirmedReasons: string[];
+  lastScore: number | null;
+  lastThreatType: string;
+  lastReasons: string[];
+}
+
+const cloudDeepfakeSessions = new Map<string, CloudDeepfakeSession>();
+
+const CLOUD_DEEPFAKE_PROMPT = `You are a conservative forensic deepfake & AI-video detector for live video calls.
+Inspect this single video-call frame for visual manipulation (real-time face swap like DeepLiveCam OR full-frame AI video generation like Veo/Sora/HeyGen).
+IMPORTANT ANTI-FALSE-POSITIVE RULES:
+- Normal laptop webcams often have low resolution, mild indoor noise, JPEG compression, or fluorescent lighting. Do NOT flag normal webcam quality as AI.
+- Flag high risk (>= 70) ONLY when there are clear synthetic cues: face-blending seams, mismatched skin sharpness vs neck/hair, waxy hyper-smooth AI portrait lighting/bokeh, warped teeth/eyes/ears, or uncanny synthetic talking-head appearance.
+Return ONLY valid JSON with keys:
+{"riskScore": <0-100 number>, "confidence": <0-1 number>, "threatType": "none"|"face_swap"|"full_frame_ai", "reason": "<short Thai explanation>"}`;
+
+async function analyzeFrameViaGeminiCloud(
+  ai: GoogleGenAI,
+  sessionId: string,
+  frameBase64: string,
+): Promise<Record<string, unknown>> {
+  const now = Date.now();
+  // Evict stale sessions
+  for (const [k, s] of cloudDeepfakeSessions) {
+    if (now - s.lastActiveAt > CLOUD_DF_SESSION_TTL_MS) cloudDeepfakeSessions.delete(k);
+  }
+
+  let sess = cloudDeepfakeSessions.get(sessionId);
+  if (!sess) {
+    sess = {
+      lastCheckedAt: 0,
+      lastActiveAt: now,
+      firstSuspectAt: null,
+      recentValid: [],
+      confirmed: false,
+      confirmedScore: null,
+      confirmedThreatType: 'none',
+      confirmedReasons: [],
+      lastScore: null,
+      lastThreatType: 'none',
+      lastReasons: [],
+    };
+    cloudDeepfakeSessions.set(sessionId, sess);
+  }
+  sess.lastActiveAt = now;
+
+  const countHits = (s: CloudDeepfakeSession) =>
+    s.recentValid.filter(
+      (x) => x.score >= CLOUD_DF_HIGH_RISK_THRESHOLD && x.confidence >= CLOUD_DF_MIN_CONFIDENCE,
+    ).length;
+
+  const buildPayload = (s: CloudDeepfakeSession, latencyMs: number) => {
+    const hits = countHits(s);
+    const sustainedSec = s.firstSuspectAt ? Number(((now - s.firstSuspectAt) / 1000).toFixed(2)) : 0;
+    const stage = s.confirmed ? 'confirmed' : s.firstSuspectAt ? 'verifying' : 'monitoring';
+    return {
+      status: 'ok',
+      engine: 'cloud_gemini_vision',
+      sessionId,
+      stage,
+      confirmed: s.confirmed,
+      riskScore: s.confirmed ? s.confirmedScore : s.lastScore,
+      riskLevel: s.confirmed
+        ? 'LIKELY MANIPULATED'
+        : (s.lastScore ?? 0) >= CLOUD_DF_HIGH_RISK_THRESHOLD
+          ? 'SUSPICIOUS'
+          : 'LIKELY AUTHENTIC',
+      confidence: s.recentValid.length > 0 ? s.recentValid[s.recentValid.length - 1].confidence : 0,
+      threatType: s.confirmed ? s.confirmedThreatType : s.lastThreatType,
+      highRiskHits: hits,
+      requiredHits: CLOUD_DF_REQUIRED_HITS,
+      windowSize: CLOUD_DF_WINDOW_SIZE,
+      sustainedSec,
+      reasons: s.confirmed ? s.confirmedReasons : s.lastReasons,
+      latencyMs,
+    };
+  };
+
+  // Already confirmed or throttled within minimum interval -> return current state with 0 API calls
+  if (sess.confirmed || now - sess.lastCheckedAt < CLOUD_DF_MIN_INTERVAL_MS) {
+    return buildPayload(sess, 0);
+  }
+  sess.lastCheckedAt = now;
+
+  const rawData = frameBase64.includes(',') ? frameBase64.split(',', 2)[1] : frameBase64;
+  const t0 = Date.now();
+  try {
+    const resp = await ai.models.generateContent({
+      model: DEEPFAKE_VISION_MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: CLOUD_DEEPFAKE_PROMPT },
+            { inlineData: { mimeType: 'image/jpeg', data: rawData } },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0.1,
+      },
+    });
+
+    const text = (resp.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const score = Math.max(0, Math.min(100, Number(parsed.riskScore) || 0));
+    const confidence = Math.max(0, Math.min(1, Number(parsed.confidence) || 0.5));
+    const threatType =
+      parsed.threatType === 'face_swap' || parsed.threatType === 'full_frame_ai'
+        ? parsed.threatType
+        : 'none';
+    const reason = typeof parsed.reason === 'string' ? parsed.reason.trim().slice(0, 220) : '';
+
+    sess.lastScore = Math.round(score);
+    sess.lastThreatType = threatType;
+    if (reason) sess.lastReasons = [reason];
+
+    if (confidence >= CLOUD_DF_MIN_CONFIDENCE) {
+      sess.recentValid.push({ score, confidence });
+      if (sess.recentValid.length > CLOUD_DF_WINDOW_SIZE) sess.recentValid.shift();
+
+      if (score >= CLOUD_DF_HIGH_RISK_THRESHOLD) {
+        if (sess.firstSuspectAt === null) sess.firstSuspectAt = now;
+      } else if (countHits(sess) <= 1) {
+        sess.firstSuspectAt = null;
+      }
+
+      const hits = countHits(sess);
+      const sustainedSec = sess.firstSuspectAt ? (now - sess.firstSuspectAt) / 1000 : 0;
+      const sorted = sess.recentValid.map((x) => x.score).sort((a, b) => a - b);
+      const medianScore = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : 0;
+
+      if (
+        hits >= CLOUD_DF_REQUIRED_HITS &&
+        medianScore >= CLOUD_DF_HIGH_RISK_THRESHOLD &&
+        sustainedSec >= CLOUD_DF_MIN_SUSTAINED_SEC
+      ) {
+        sess.confirmed = true;
+        sess.confirmedScore = Math.round(medianScore);
+        sess.confirmedThreatType = threatType !== 'none' ? threatType : 'ai_manipulation';
+        sess.confirmedReasons = reason ? [reason] : ['ตรวจพบความผิดปกติของภาพวิดีโอต่อเนื่อง'];
+      }
+    }
+
+    return buildPayload(sess, Date.now() - t0);
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
 const REQUEST_TIMEOUT_MS = 12_000;
 const MAX_RETRIES = 1;
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -299,22 +466,43 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  // --- Silent Video-Call Deepfake Detection Proxy (Sentinel Python Engine) ---
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+  const aiClient = apiKey
+    ? new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      })
+    : null;
+
+  // --- Silent Video-Call Deepfake Detection Proxy (Local Sentinel GPU -> Cloud Gemini Fallback) ---
   // Mounted before the 16kb JSON parser so JPEG frames up to 512kb are accepted on this route only.
   app.get('/api/deepfake/health', async (_req: Request, res: Response) => {
     try {
       const upstream = await fetch(`${SENTINEL_API_URL}/health`, {
-        signal: AbortSignal.timeout(2000),
+        signal: AbortSignal.timeout(1500),
       });
-      if (!upstream.ok) {
-        res.json({ available: false });
-        return;
+      if (upstream.ok) {
+        const data = (await upstream.json()) as Record<string, unknown>;
+        if (data.ready) {
+          res.json({ available: true, mode: 'local_sentinel', ...data });
+          return;
+        }
       }
-      const data = (await upstream.json()) as Record<string, unknown>;
-      res.json({ available: Boolean(data.ready), ...data });
     } catch {
-      res.json({ available: false });
+      // Local Sentinel not running -> check Cloud Gemini Vision fallback
     }
+    if (aiClient) {
+      res.json({
+        available: true,
+        mode: 'cloud_gemini_fallback',
+        model: DEEPFAKE_VISION_MODEL,
+        activeSessions: cloudDeepfakeSessions.size,
+      });
+      return;
+    }
+    res.json({ available: false });
   });
 
   app.post(
@@ -330,23 +518,33 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      // 1. Prefer Local Sentinel 5-Module GPU Engine when available
       try {
         const upstream = await fetch(`${SENTINEL_API_URL}/analyze-frame`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sessionId, frameBase64 }),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(3000),
         });
-        if (!upstream.ok) {
-          res.json({ status: 'unavailable' });
-          return;
+        if (upstream.ok) {
+          const data = (await upstream.json()) as Record<string, unknown>;
+          if (data.status === 'ok') {
+            res.json(data);
+            return;
+          }
         }
-        const data = (await upstream.json()) as Record<string, unknown>;
-        res.json(data);
       } catch {
-        // Fail silently so live video calls are never disrupted when local Python engine is offline
-        res.json({ status: 'unavailable' });
+        // Local Sentinel unreachable (e.g. Google AI Studio cloud container) -> fall through to Gemini Vision
       }
+
+      // 2. Seamless Cloud Fallback via Gemini Vision (with multi-frame sustained confirmation gate)
+      if (aiClient) {
+        const cloudResult = await analyzeFrameViaGeminiCloud(aiClient, sessionId, frameBase64);
+        res.json(cloudResult);
+        return;
+      }
+
+      res.json({ status: 'unavailable' });
     },
   );
 
@@ -360,6 +558,7 @@ async function startServer(): Promise<void> {
         res.json({ status: 'ok', removed: false });
         return;
       }
+      cloudDeepfakeSessions.delete(sessionId);
       try {
         await fetch(`${SENTINEL_API_URL}/session-end`, {
           method: 'POST',
@@ -375,16 +574,6 @@ async function startServer(): Promise<void> {
   );
 
   app.use(express.json({ limit: '16kb' }));
-
-  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
-  const aiClient = apiKey
-    ? new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
-        },
-      })
-    : null;
 
   app.get('/api/analyze-risk/health', (_req: Request, res: Response) => {
     res.json({
