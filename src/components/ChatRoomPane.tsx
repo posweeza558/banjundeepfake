@@ -18,12 +18,14 @@ import type {
   UiSecuritySettings,
 } from '../data/mockData';
 import { getAnalysisStatusBadge } from '../lib/hybridFirewall';
+import type { ContactTrustSummary } from '../lib/trustScoreService';
 import { ChatHeader } from './ChatHeader';
 import { UserAvatar } from './Common';
 import { MessageInput } from './MessageInput';
 
 interface ChatRoomPaneProps {
   contact: UiContact;
+  trustSummary?: ContactTrustSummary;
   currentUserName: string;
   currentUserPhoto: string;
   messages: UiMessage[];
@@ -53,6 +55,7 @@ interface ChatRoomPaneProps {
 
 export function ChatRoomPane({
   contact,
+  trustSummary,
   currentUserName,
   currentUserPhoto,
   messages,
@@ -96,6 +99,7 @@ export function ChatRoomPane({
     <div className="flex h-full flex-1 flex-col bg-white min-w-0">
       <ChatHeader
         contact={contact}
+        trustSummary={trustSummary}
         securitySettings={securitySettings}
         chatProtectionEnabled={chatProtectionEnabled}
         showSearchBar={showSearchBar}

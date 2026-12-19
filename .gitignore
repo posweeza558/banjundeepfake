@@ -11,3 +11,12 @@ coverage/
 *.key
 serviceAccount*.json
 firebase-adminsdk*.json
+
+# Sentinel Python Deepfake Service caches & heavy model weights
+sentinel_service/**/__pycache__/
+sentinel_service/**/*.pyc
+sentinel_service/models/
+sentinel_service/data/
+sentinel_service/reports/
+*.onnx
+*.onnx.data

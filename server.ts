@@ -11,6 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const SENTINEL_API_URL = (process.env.SENTINEL_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
 const MODEL_NAME = 'gemini-3.5-flash-lite';
 const REQUEST_TIMEOUT_MS = 12_000;
 const MAX_RETRIES = 1;
@@ -296,6 +297,81 @@ async function startServer(): Promise<void> {
     }
     next();
   });
+
+  // --- Silent Video-Call Deepfake Detection Proxy (Sentinel Python Engine) ---
+  // Mounted before the 16kb JSON parser so JPEG frames up to 512kb are accepted on this route only.
+  app.get('/api/deepfake/health', async (_req: Request, res: Response) => {
+    try {
+      const upstream = await fetch(`${SENTINEL_API_URL}/health`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!upstream.ok) {
+        res.json({ available: false });
+        return;
+      }
+      const data = (await upstream.json()) as Record<string, unknown>;
+      res.json({ available: Boolean(data.ready), ...data });
+    } catch {
+      res.json({ available: false });
+    }
+  });
+
+  app.post(
+    '/api/deepfake/analyze-frame',
+    express.json({ limit: '512kb' }),
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim().slice(0, 128) : '';
+      const frameBase64 = typeof body.frameBase64 === 'string' ? body.frameBase64 : '';
+
+      if (!sessionId || !frameBase64 || frameBase64.length > 450_000) {
+        res.status(400).json({ status: 'error', message: 'Invalid frame payload' });
+        return;
+      }
+
+      try {
+        const upstream = await fetch(`${SENTINEL_API_URL}/analyze-frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, frameBase64 }),
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!upstream.ok) {
+          res.json({ status: 'unavailable' });
+          return;
+        }
+        const data = (await upstream.json()) as Record<string, unknown>;
+        res.json(data);
+      } catch {
+        // Fail silently so live video calls are never disrupted when local Python engine is offline
+        res.json({ status: 'unavailable' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/deepfake/session-end',
+    express.json({ limit: '8kb' }),
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim().slice(0, 128) : '';
+      if (!sessionId) {
+        res.json({ status: 'ok', removed: false });
+        return;
+      }
+      try {
+        await fetch(`${SENTINEL_API_URL}/session-end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+          signal: AbortSignal.timeout(1500),
+        });
+      } catch {
+        // Ignore cleanup failures if local engine is offline
+      }
+      res.json({ status: 'ok', removed: true });
+    },
+  );
 
   app.use(express.json({ limit: '16kb' }));
 

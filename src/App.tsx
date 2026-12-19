@@ -91,6 +91,14 @@ import {
   type CallStateSnapshot,
   type CallType,
 } from './lib/webrtcCallService';
+import type { ConfirmedDeepfakeCallAlert } from './lib/callDeepfakeMonitor';
+import {
+  applyDeepfakeCallPenaltyOnce,
+  computeContactTrustScore,
+  listAllDeepfakeAlerts,
+  loadTrustStore,
+  type TrustStoreState,
+} from './lib/trustScoreService';
 
 type FrontendTab = 'chats' | 'contacts' | 'alerts' | 'settings';
 
@@ -129,6 +137,7 @@ function CyberRescueApp() {
   const [incomingCall, setIncomingCall] = useState<CallDoc | null>(null);
   const [callState, setCallState] = useState<CallStateSnapshot | null>(null);
   const [callElapsedSeconds, setCallElapsedSeconds] = useState(0);
+  const [trustStore, setTrustStore] = useState<TrustStoreState>({ penaltiesByPeer: {} });
   const [hybridResults, setHybridResults] = useState<Record<string, HybridAnalysisResult>>({});
   const [isCheckingOutgoing, setIsCheckingOutgoing] = useState(false);
   const [isSendingConfirmed, setIsSendingConfirmed] = useState(false);
@@ -187,6 +196,7 @@ function CyberRescueApp() {
         }
         setCallState(null);
         setCallElapsedSeconds(0);
+        setTrustStore({ penaltiesByPeer: {} });
         busyHandledRef.current.clear();
         attemptedDirLookupsRef.current.clear();
         analyzedKeysRef.current.clear();
@@ -201,6 +211,7 @@ function CyberRescueApp() {
       }
 
       setFirebaseUser(user);
+      setTrustStore(loadTrustStore(user.uid));
       try {
         const bootstrapped = await ensureAccountAndSettings(user);
         setAccount(bootstrapped.account);
@@ -1243,6 +1254,17 @@ function CyberRescueApp() {
     setCallElapsedSeconds(0);
   }, []);
 
+  const handleDeepfakeCallConfirmed = useCallback(
+    (alert: ConfirmedDeepfakeCallAlert) => {
+      if (!uid) return;
+      setTrustStore((prev) => {
+        const { applied, nextState } = applyDeepfakeCallPenaltyOnce(uid, prev, alert);
+        return applied ? nextState : prev;
+      });
+    },
+    [uid],
+  );
+
   const handleSignOut = useCallback(async () => {
     if (callSessionRef.current) {
       await callSessionRef.current.hangUp('วางสายแล้ว');
@@ -1317,6 +1339,25 @@ function CyberRescueApp() {
           (m.riskLevel === 'high' || m.riskLevel === 'medium' || m.riskLevel === 'low'),
       ).length
     : 0;
+
+  const activeContactTrust = useMemo(() => {
+    if (!activeContact) return undefined;
+    const highCount = activeMessages.filter(
+      (m) => m.senderId !== 'me' && m.riskLevel === 'high',
+    ).length;
+    const mediumCount = activeMessages.filter(
+      (m) => m.senderId !== 'me' && m.riskLevel === 'medium',
+    ).length;
+    return computeContactTrustScore(trustStore, activeContact.id, {
+      highCount,
+      mediumCount,
+    });
+  }, [activeContact, activeMessages, trustStore]);
+
+  const deepfakeAlertHistory = useMemo(
+    () => listAllDeepfakeAlerts(trustStore),
+    [trustStore],
+  );
 
   const navItems: Array<{ id: FrontendTab; label: string; icon: typeof MessageCircle }> = [
     { id: 'chats', label: 'แชท', icon: MessageCircle },
@@ -1440,6 +1481,7 @@ function CyberRescueApp() {
                 {activeChat && activeContact && activeConversation ? (
                   <ChatRoomPane
                     contact={activeContact}
+                    trustSummary={activeContactTrust}
                     currentUserName={uiProfile.displayName}
                     currentUserPhoto={uiProfile.photoURL}
                     messages={activeMessages}
@@ -1496,6 +1538,7 @@ function CyberRescueApp() {
                 <div className="hidden lg:flex w-[276px] xl:w-[296px] shrink-0 h-full">
                   <ContactInfoPane
                     contact={activeContact}
+                    trustSummary={activeContactTrust}
                     aiProtectionEnabled={activeChatProtectionEnabled}
                     appProtectionEnabled={appChatRiskEnabled}
                     alertCount={activeRiskyCount}
@@ -1515,6 +1558,7 @@ function CyberRescueApp() {
                   <div className="w-[300px] max-w-[90vw] h-full bg-white shadow-2xl">
                     <ContactInfoPane
                       contact={activeContact}
+                      trustSummary={activeContactTrust}
                       aiProtectionEnabled={activeChatProtectionEnabled}
                       appProtectionEnabled={appChatRiskEnabled}
                       alertCount={activeRiskyCount}
@@ -1567,34 +1611,97 @@ function CyberRescueApp() {
           )}
 
           {tab === 'alerts' && (
-            <div className="h-full overflow-y-auto fluent-scroll bg-[#f7f7fa] pb-24 md:pb-8 flex items-center justify-center p-6">
-              <div className="max-w-md w-full bg-white rounded-3xl border border-[#e7e7ef] p-8 text-center">
-                <div className="mx-auto mb-4 h-12 w-12 rounded-2xl bg-[#f4f1fe] text-[#5b3fd4] flex items-center justify-center">
-                  <ShieldCheck className="h-6 w-6" />
+            <div className="h-full overflow-y-auto fluent-scroll bg-[#f7f7fa] pb-24 md:pb-8 p-6">
+              {deepfakeAlertHistory.length > 0 ? (
+                <div className="mx-auto max-w-2xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-lg font-semibold text-[#1f1f24]">
+                        ประวัติการแจ้งเตือนความปลอดภัย
+                      </h1>
+                      <p className="text-xs text-[#666675] mt-0.5">
+                        บันทึกเหตุการณ์วิดีโอคอลที่ผ่านการยืนยันความผิดปกติต่อเนื่องแล้ว ({deepfakeAlertHistory.length} รายการ)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTab('settings')}
+                      className="h-9 px-4 rounded-xl bg-[#5b3fd4] hover:bg-[#4c32b8] text-white text-xs font-semibold transition-colors shrink-0"
+                    >
+                      ตั้งค่าการป้องกัน
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {deepfakeAlertHistory.map((item) => {
+                      const timeStr = new Date(item.confirmedAt).toLocaleString('th-TH', {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      return (
+                        <div
+                          key={`${item.peerUid}:${item.callId}`}
+                          className="rounded-2xl bg-white border border-[#f5d0c5] p-4 shadow-xs"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <span className="h-9 w-9 rounded-xl bg-[#fef3f2] text-[#b42318] flex items-center justify-center shrink-0">
+                                <ShieldAlert className="h-4.5 w-4.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold text-[#1f1f24]">
+                                  พบภาพวิดีโอผิดปกติในสายกับ {item.peerName}
+                                </div>
+                                <div className="text-[11px] text-[#757584] mt-0.5">
+                                  {timeStr} · ลดความน่าเชื่อถือ -{item.penalty} คะแนน (1 ครั้ง/เซสชัน)
+                                </div>
+                                <p className="mt-2 text-xs text-[#4f4f5c] leading-relaxed">
+                                  แนะนำ: ลองถามข้อมูลส่วนตัวที่รู้กันแค่สองคน หรือโทรยืนยันผ่านช่องทางอื่นก่อนทำธุรกรรม
+                                </p>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full bg-[#fef3f2] text-[#b42318] text-[11px] font-semibold shrink-0 tabular-nums">
+                              Risk {item.riskScore}/100
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <h1 className="text-lg font-semibold text-[#1f1f24]">
-                  ยังไม่มีรายการแจ้งเตือนภัย
-                </h1>
-                <p className="mt-2 text-xs text-[#666675] leading-relaxed">
-                  ระบบป้องกันใช้ Hybrid Context-Aware Detection (Rule-based ภายในเครื่องร่วมกับ Gemini AI ฝั่งเซิร์ฟเวอร์) เมื่อพบข้อความเสี่ยงในห้องสนทนาจะแสดงคำเตือนและหลักฐานใต้ข้อความทันที โดยข้อมูลสำคัญจะถูกปกปิด (Redacted) ก่อนวิเคราะห์
-                </p>
-                <div className="mt-5 flex items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={openSampleWarningPopup}
-                    className="h-9 px-4 rounded-xl bg-[#f4f1fe] hover:bg-[#ebe5fd] text-[#4c32b8] text-xs font-semibold transition-colors"
-                  >
-                    ดูตัวอย่าง Popup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('settings')}
-                    className="h-9 px-4 rounded-xl bg-[#5b3fd4] hover:bg-[#4c32b8] text-white text-xs font-semibold transition-colors"
-                  >
-                    ตั้งค่าการป้องกัน
-                  </button>
+              ) : (
+                <div className="h-full flex items-center justify-center">
+                  <div className="max-w-md w-full bg-white rounded-3xl border border-[#e7e7ef] p-8 text-center">
+                    <div className="mx-auto mb-4 h-12 w-12 rounded-2xl bg-[#f4f1fe] text-[#5b3fd4] flex items-center justify-center">
+                      <ShieldCheck className="h-6 w-6" />
+                    </div>
+                    <h1 className="text-lg font-semibold text-[#1f1f24]">
+                      ยังไม่มีรายการแจ้งเตือนภัย
+                    </h1>
+                    <p className="mt-2 text-xs text-[#666675] leading-relaxed">
+                      ระบบป้องกันใช้ Hybrid Context-Aware Detection ร่วมกับ Sentinel Deepfake Verification เบื้องหลังขณะวิดีโอคอล เมื่อยืนยันความผิดปกติต่อเนื่องจะแสดงคำแนะนำมุมล่างขวาและบันทึกประวัติที่นี่
+                    </p>
+                    <div className="mt-5 flex items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={openSampleWarningPopup}
+                        className="h-9 px-4 rounded-xl bg-[#f4f1fe] hover:bg-[#ebe5fd] text-[#4c32b8] text-xs font-semibold transition-colors"
+                      >
+                        ดูตัวอย่าง Popup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTab('settings')}
+                        className="h-9 px-4 rounded-xl bg-[#5b3fd4] hover:bg-[#4c32b8] text-white text-xs font-semibold transition-colors"
+                      >
+                        ตั้งค่าการป้องกัน
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -1678,6 +1785,8 @@ function CyberRescueApp() {
           incomingCall={incomingCall}
           callState={callState}
           elapsedSeconds={callElapsedSeconds}
+          deepfakeProtectionEnabled={securitySettings.deepfakeDetection}
+          onDeepfakeConfirmed={handleDeepfakeCallConfirmed}
           onAcceptIncoming={handleAcceptIncomingCall}
           onRejectIncoming={handleRejectIncomingCall}
           onHangUp={handleHangUpCall}

@@ -13,10 +13,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { UiContact, UiSecuritySettings } from '../data/mockData';
+import type { ContactTrustSummary } from '../lib/trustScoreService';
 import { UserAvatar } from './Common';
 
 interface ChatHeaderProps {
   contact: UiContact;
+  trustSummary?: ContactTrustSummary;
   securitySettings: UiSecuritySettings;
   chatProtectionEnabled: boolean;
   showSearchBar: boolean;
@@ -31,6 +33,7 @@ interface ChatHeaderProps {
 
 export function ChatHeader({
   contact,
+  trustSummary,
   securitySettings,
   chatProtectionEnabled,
   showSearchBar,
@@ -120,9 +123,23 @@ export function ChatHeader({
         />
 
         <div className="min-w-0">
-          <h2 className="text-[14.5px] font-semibold text-[#1f1f24] truncate leading-tight">
-            {contact.displayName}
-          </h2>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-[14.5px] font-semibold text-[#1f1f24] truncate leading-tight">
+              {contact.displayName}
+            </h2>
+            {trustSummary && trustSummary.score < 85 && (
+              <span
+                title={`คะแนนความน่าเชื่อถือ ${trustSummary.score}/100`}
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0 ${
+                  trustSummary.score < 60
+                    ? 'bg-[#fef3f2] text-[#b42318]'
+                    : 'bg-[#fffaeb] text-[#b45309]'
+                }`}
+              >
+                Trust {trustSummary.score}%
+              </span>
+            )}
+          </div>
           <p className="text-[11.5px] text-[#7a7a89] truncate leading-tight mt-0.5">
             {contact.isOnline ? 'ออนไลน์ขณะนี้' : contact.roleLabel}
           </p>

@@ -1,9 +1,11 @@
 import { Bell, ShieldAlert, ShieldCheck, ShieldOff, UserCheck, X } from 'lucide-react';
 import type { UiContact, UiRiskLevel } from '../data/mockData';
+import type { ContactTrustSummary } from '../lib/trustScoreService';
 import { UserAvatar } from './Common';
 
 interface ContactInfoPaneProps {
   contact: UiContact;
+  trustSummary?: ContactTrustSummary;
   aiProtectionEnabled: boolean;
   appProtectionEnabled: boolean;
   alertCount: number;
@@ -23,6 +25,7 @@ const RISK_LABELS: Record<UiRiskLevel, { label: string; color: string }> = {
 
 export function ContactInfoPane({
   contact,
+  trustSummary,
   aiProtectionEnabled,
   appProtectionEnabled,
   alertCount,
@@ -33,6 +36,19 @@ export function ContactInfoPane({
   onClose,
 }: ContactInfoPaneProps) {
   const risk = RISK_LABELS[latestRiskLevel];
+  const trustScore = trustSummary?.score ?? 100;
+  const trustBarColor =
+    trustScore >= 85
+      ? 'bg-[#12b76a]'
+      : trustScore >= 60
+      ? 'bg-[#f59e0b]'
+      : 'bg-[#d92d20]';
+  const trustTextColor =
+    trustScore >= 85
+      ? 'text-[#067647]'
+      : trustScore >= 60
+      ? 'text-[#b45309]'
+      : 'text-[#b42318]';
 
   return (
     <aside
@@ -123,6 +139,32 @@ export function ContactInfoPane({
 
       {/* Stacked Metadata */}
       <div className="px-6 py-2 space-y-4 flex-1">
+        {/* Per-Contact Trust Score Card */}
+        <div className="rounded-2xl border border-[#ececf3] bg-[#fafafd] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[#6f6f7e]">
+              คะแนนความน่าเชื่อถือ
+            </span>
+            <span className={`text-sm font-bold tabular-nums ${trustTextColor}`}>
+              {trustScore} / 100
+            </span>
+          </div>
+          <div className="mt-2 h-2 w-full rounded-full bg-[#e8e8f0] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${trustBarColor}`}
+              style={{ width: `${trustScore}%` }}
+            />
+          </div>
+          <div className={`mt-1.5 text-[11px] font-medium ${trustTextColor}`}>
+            {trustSummary?.label || 'น่าเชื่อถือสูง'}
+          </div>
+          {trustSummary && trustSummary.deepfakeAlertCount > 0 && (
+            <p className="mt-1.5 text-[10.5px] text-[#757584] leading-snug">
+              พบสัญญาณภาพวิดีโอผิดปกติ {trustSummary.deepfakeAlertCount} เซสชัน (-{trustSummary.totalDeepfakePenalty} คะแนน)
+            </p>
+          )}
+        </div>
+
         <div>
           <div className="text-[11px] font-medium text-[#9898a6]">สถานะ</div>
           <div className="mt-0.5 text-[13px] text-[#2a2a33]">{contact.statusText}</div>

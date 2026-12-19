@@ -1,16 +1,27 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Lightbulb,
   Mic,
   MicOff,
   Phone,
   PhoneIncoming,
   PhoneOff,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Video,
   VideoOff,
+  X,
 } from 'lucide-react';
+import {
+  analyzeCallFrame,
+  captureVideoElementFrame,
+  DEEPFAKE_VERIFICATION_TIPS,
+  endCallDeepfakeSession,
+  type ConfirmedDeepfakeCallAlert,
+} from '../lib/callDeepfakeMonitor';
+import { DEEPFAKE_CALL_PENALTY_POINTS } from '../lib/trustScoreService';
 import {
   formatCallDuration,
   type CallDoc,
@@ -22,6 +33,8 @@ interface CallOverlayProps {
   incomingCall: CallDoc | null;
   callState: CallStateSnapshot | null;
   elapsedSeconds: number;
+  deepfakeProtectionEnabled?: boolean;
+  onDeepfakeConfirmed?: (alert: ConfirmedDeepfakeCallAlert) => void;
   onAcceptIncoming: (call: CallDoc) => void;
   onRejectIncoming: (call: CallDoc) => void;
   onHangUp: () => void;
@@ -95,6 +108,8 @@ export function CallOverlay({
   incomingCall,
   callState,
   elapsedSeconds,
+  deepfakeProtectionEnabled = true,
+  onDeepfakeConfirmed,
   onAcceptIncoming,
   onRejectIncoming,
   onHangUp,
@@ -107,8 +122,21 @@ export function CallOverlay({
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
+  // Silent background deepfake verification state (stays completely invisible until confirmed)
+  const [confirmedToast, setConfirmedToast] = useState<ConfirmedDeepfakeCallAlert | null>(null);
+  const [toastDismissed, setToastDismissed] = useState(false);
+  const [tipIndex, setTipIndex] = useState(0);
+  const confirmedCallIdsRef = useRef<Set<string>>(new Set());
+  const activeMonitorCallIdRef = useRef<string | null>(null);
+  const onDeepfakeConfirmedRef = useRef(onDeepfakeConfirmed);
+  onDeepfakeConfirmedRef.current = onDeepfakeConfirmed;
+
   const showIncoming = Boolean(incomingCall) && (!callState || callState.phase === 'idle');
   const activePhase = callState?.phase || 'idle';
+  const activeCallId = callState?.callId || null;
+  const activeCallType = callState?.callType || 'voice';
+  const peerUid = callState?.peerUid || '';
+  const peerName = callState?.peerName || 'คู่สนทนา';
 
   const ringMode: 'incoming' | 'outgoing' | 'off' = showIncoming
     ? 'incoming'
@@ -117,6 +145,111 @@ export function CallOverlay({
     : 'off';
 
   useRingtone(ringMode);
+
+  // Reset toast & clean up backend session when a call changes or ends
+  useEffect(() => {
+    const prevId = activeMonitorCallIdRef.current;
+    if (prevId && prevId !== activeCallId) {
+      void endCallDeepfakeSession(prevId);
+      activeMonitorCallIdRef.current = null;
+    }
+    if (!activeCallId || activePhase === 'idle' || activePhase === 'ended') {
+      if (activeMonitorCallIdRef.current) {
+        void endCallDeepfakeSession(activeMonitorCallIdRef.current);
+        activeMonitorCallIdRef.current = null;
+      }
+      setConfirmedToast(null);
+      setToastDismissed(false);
+      setTipIndex(0);
+    }
+  }, [activeCallId, activePhase]);
+
+  // Silent Background Sentinel Deepfake Monitor (active video calls only, zero visual clutter)
+  useEffect(() => {
+    if (
+      !deepfakeProtectionEnabled ||
+      activePhase !== 'connected' ||
+      activeCallType !== 'video' ||
+      !activeCallId ||
+      !peerUid
+    ) {
+      return;
+    }
+
+    activeMonitorCallIdRef.current = activeCallId;
+    const offscreenCanvas = document.createElement('canvas');
+    let cancelled = false;
+    let inFlight = false;
+    let timerId: number | null = null;
+    let backoffMs = 650;
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      timerId = window.setTimeout(() => {
+        void tick();
+      }, delayMs);
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+      // Stop polling once this call session is already confirmed & penalized
+      if (confirmedCallIdsRef.current.has(activeCallId)) return;
+
+      const videoEl = remoteVideoRef.current;
+      if (!videoEl || inFlight) {
+        scheduleNext(backoffMs);
+        return;
+      }
+
+      const frameB64 = captureVideoElementFrame(videoEl, offscreenCanvas, 480);
+      if (!frameB64) {
+        scheduleNext(750);
+        return;
+      }
+
+      inFlight = true;
+      try {
+        const resp = await analyzeCallFrame(activeCallId, frameB64);
+        if (cancelled) return;
+
+        if (resp.status === 'unavailable') {
+          // Back off silently if local Python Sentinel service isn't started yet
+          backoffMs = 5000;
+        } else {
+          backoffMs = 650;
+          if (resp.status === 'ok' && resp.confirmed && !confirmedCallIdsRef.current.has(activeCallId)) {
+            confirmedCallIdsRef.current.add(activeCallId);
+            const alert: ConfirmedDeepfakeCallAlert = {
+              callId: activeCallId,
+              peerUid,
+              peerName,
+              riskScore: typeof resp.riskScore === 'number' ? resp.riskScore : 75,
+              threatType: resp.threatType || 'ai_manipulation',
+              reasons: Array.isArray(resp.reasons) ? resp.reasons : [],
+              confirmedAt: Date.now(),
+            };
+            setConfirmedToast(alert);
+            setToastDismissed(false);
+            setTipIndex(0);
+            onDeepfakeConfirmedRef.current?.(alert);
+            return;
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+
+      scheduleNext(backoffMs);
+    };
+
+    // Wait 1.2s after WebRTC connects for remote video frames to stabilize before silent sampling
+    scheduleNext(1200);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [deepfakeProtectionEnabled, activePhase, activeCallType, activeCallId, peerUid, peerName]);
 
   // Bind local MediaStream to preview video element
   useEffect(() => {
@@ -336,8 +469,70 @@ export function CallOverlay({
           </div>
         )}
 
-        {/* Self Preview PiP */}
+        {/* Self Preview PiP + Subtle Bottom-Right Confirmed Deepfake Verification Toast */}
         <div className="relative z-10 flex-1 pointer-events-none">
+          {/* Subtle Bottom-Right Alert Toast (shown ONLY after multi-frame confirmation) */}
+          {confirmedToast && !toastDismissed && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto absolute bottom-44 right-4 sm:bottom-36 sm:right-6 w-[288px] sm:w-[324px] max-w-[calc(100vw-32px)] rounded-2xl bg-[#191427]/92 backdrop-blur-xl border border-amber-400/40 shadow-2xl p-3.5 text-left animate-cr-fade-in"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="h-7 w-7 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
+                    <ShieldAlert className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-semibold text-white">
+                        ตรวจพบภาพวิดีโอผิดปกติ
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-rose-500/25 text-rose-200 text-[10px] font-semibold">
+                        อาจเป็น AI
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setToastDismissed(true)}
+                  aria-label="ปิดคำแนะนำ"
+                  className="h-6 w-6 rounded-full text-white/60 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <p className="mt-2 text-[11px] text-white/75 leading-relaxed">
+                พบสัญญาณผิดปกติต่อเนื่องในวิดีโอคู่สนทนา ยังไม่ใช่ข้อสรุป 100% แนะนำให้ตรวจสอบตัวตนเพิ่มเติม:
+              </p>
+
+              <div className="mt-2.5 rounded-xl bg-white/8 border border-white/10 p-2.5">
+                <div className="flex items-start gap-2">
+                  <Lightbulb className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <p className="text-[11.5px] font-medium text-amber-100 leading-snug">
+                    {DEEPFAKE_VERIFICATION_TIPS[tipIndex % DEEPFAKE_VERIFICATION_TIPS.length]}
+                  </p>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-white/50">
+                    ปรับลดความน่าเชื่อถือบัญชีนี้ -{DEEPFAKE_CALL_PENALTY_POINTS} คะแนน (ครั้งเดียวในสายนี้)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTipIndex((i) => (i + 1) % DEEPFAKE_VERIFICATION_TIPS.length)
+                    }
+                    className="text-[10.5px] font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap shrink-0"
+                  >
+                    เคล็ดลับถัดไป ({(tipIndex % DEEPFAKE_VERIFICATION_TIPS.length) + 1}/{DEEPFAKE_VERIFICATION_TIPS.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="pointer-events-auto absolute bottom-4 right-4 sm:bottom-6 sm:right-6 w-28 sm:w-40 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden border border-white/25 bg-[#201a36] shadow-2xl">
             <video
               ref={localVideoRef}
