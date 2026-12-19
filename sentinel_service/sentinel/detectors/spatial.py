@@ -18,14 +18,23 @@ from config import SentinelConfig
 from sentinel.types import FaceROI, ModuleScore
 
 try:
-    import torch
-except ImportError:
-    torch = None
-
-try:
     import onnxruntime as ort
 except ImportError:
     ort = None
+
+# Lazy-loaded only if falling back from ONNX to PyTorch HuggingFace (saves >1GB RAM on Windows)
+torch = None
+
+
+def _ensure_torch():
+    global torch
+    if torch is None:
+        try:
+            import torch as _torch
+            torch = _torch
+        except ImportError:
+            torch = None
+    return torch
 
 
 def _resolve_fake_index(id2label: dict) -> int:
@@ -108,52 +117,58 @@ class SpatialDetector:
         if ort is None:
             self._load_error = "onnxruntime not installed"
             return False
-        try:
-            avail = ort.get_available_providers()
-            providers = []
-            if self.config.device != "cpu" and "CUDAExecutionProvider" in avail:
-                providers.append("CUDAExecutionProvider")
-                self._device_label = "CUDA (ONNX)"
-            elif self.config.device != "cpu" and "DmlExecutionProvider" in avail:
-                providers.append("DmlExecutionProvider")
-                self._device_label = "DirectML GPU (ONNX)"
-            else:
-                self._device_label = "CPU (ONNX)"
-            providers.append("CPUExecutionProvider")
 
-            sess_opts = ort.SessionOptions()
-            sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            if "DmlExecutionProvider" in providers:
-                sess_opts.enable_mem_pattern = False
-                sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            self._ort_session = ort.InferenceSession(str(onnx_path), sess_options=sess_opts, providers=providers)
-            inp = self._ort_session.get_inputs()[0]
-            self._ort_input_name = inp.name
-            if len(inp.shape) == 4 and isinstance(inp.shape[2], int):
-                self._ort_size = inp.shape[2]
+        avail = ort.get_available_providers()
+        attempts: list[tuple[list[str], str]] = []
+        if self.config.device != "cpu" and "CUDAExecutionProvider" in avail:
+            attempts.append((["CUDAExecutionProvider", "CPUExecutionProvider"], "CUDA (ONNX)"))
+        if self.config.device != "cpu" and "DmlExecutionProvider" in avail:
+            attempts.append((["DmlExecutionProvider", "CPUExecutionProvider"], "DirectML GPU (ONNX)"))
+        attempts.append((["CPUExecutionProvider"], "CPU (ONNX)"))
 
-            # Read metadata if exported by tools/export_onnx.py
-            meta = self._ort_session.get_modelmeta().custom_metadata_map
-            if "fake_idx" in meta:
-                self._fake_idx = int(meta["fake_idx"])
-            if "mean" in meta:
-                self._ort_mean = np.array([float(x) for x in meta["mean"].split(",")], dtype=np.float32)
-            if "std" in meta:
-                self._ort_std = np.array([float(x) for x in meta["std"].split(",")], dtype=np.float32)
+        last_err = ""
+        for providers, dev_label in attempts:
+            try:
+                sess_opts = ort.SessionOptions()
+                sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                if "DmlExecutionProvider" in providers:
+                    sess_opts.enable_mem_pattern = False
+                    sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                elif providers == ["CPUExecutionProvider"]:
+                    sess_opts.intra_op_num_threads = 2
+                    sess_opts.inter_op_num_threads = 1
+                self._ort_session = ort.InferenceSession(
+                    str(onnx_path), sess_options=sess_opts, providers=providers
+                )
+                inp = self._ort_session.get_inputs()[0]
+                self._ort_input_name = inp.name
+                if len(inp.shape) == 4 and isinstance(inp.shape[2], int):
+                    self._ort_size = inp.shape[2]
 
-            self._backend = "onnx"
-            self._loaded_model_name = onnx_path.name
-            self._model = None
-            # Warmup DirectML/CUDA shaders on dummy batch of 2
-            dummy_bgr = np.zeros((self._ort_size, self._ort_size, 3), dtype=np.uint8)
-            self._infer_onnx([dummy_bgr, dummy_bgr])
-            return True
-        except Exception as exc:
-            self._load_error = f"ONNX load error: {exc}"
-            return False
+                meta = self._ort_session.get_modelmeta().custom_metadata_map
+                if "fake_idx" in meta:
+                    self._fake_idx = int(meta["fake_idx"])
+                if "mean" in meta:
+                    self._ort_mean = np.array([float(x) for x in meta["mean"].split(",")], dtype=np.float32)
+                if "std" in meta:
+                    self._ort_std = np.array([float(x) for x in meta["std"].split(",")], dtype=np.float32)
+
+                self._device_label = dev_label
+                self._backend = "onnx"
+                self._loaded_model_name = onnx_path.name
+                self._model = None
+                dummy_bgr = np.zeros((self._ort_size, self._ort_size, 3), dtype=np.uint8)
+                self._infer_onnx([dummy_bgr, dummy_bgr])
+                return True
+            except Exception as exc:
+                last_err = f"ONNX ({dev_label}) error: {exc}"
+                self._ort_session = None
+
+        self._load_error = last_err
+        return False
 
     def _load_huggingface(self, model_id: str) -> bool:
-        if torch is None:
+        if _ensure_torch() is None:
             self._load_error = "PyTorch not installed"
             return False
         try:

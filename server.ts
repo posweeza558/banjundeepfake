@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -569,8 +570,135 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.info(`CyberRescue server listening on http://localhost:${PORT} (AI: ${Boolean(aiClient) ? 'ready' : 'unavailable'})`);
+    void maybeAutoStartSentinel();
   });
 }
+
+let sentinelChild: ChildProcess | null = null;
+
+function resolveSentinelPython(): string | null {
+  const candidates = [
+    process.env.SENTINEL_PYTHON?.trim(),
+    'D:\\sentinel_venv\\Scripts\\python.exe',
+    path.resolve(__dirname, 'sentinel_service', '.venv', 'Scripts', 'python.exe'),
+    path.resolve(__dirname, 'sentinel_service', '.venv', 'bin', 'python'),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+async function maybeAutoStartSentinel(): Promise<void> {
+  if ((process.env.SENTINEL_AUTO_START || '').toLowerCase() === 'false') return;
+
+  const scriptPath = path.resolve(__dirname, 'sentinel_service', 'api_server.py');
+  if (!fs.existsSync(scriptPath)) return;
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(SENTINEL_API_URL);
+  } catch {
+    return;
+  }
+
+  // Only auto-spawn when targeting localhost (never interfere with remote SENTINEL_API_URL)
+  if (parsedUrl.hostname !== '127.0.0.1' && parsedUrl.hostname !== 'localhost') return;
+
+  // Skip spawning if an instance is already listening
+  try {
+    const existing = await fetch(`${SENTINEL_API_URL}/health`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    if (existing.ok) {
+      console.info(`[Sentinel] Connected to existing Deepfake Engine at ${SENTINEL_API_URL}`);
+      return;
+    }
+  } catch {
+    // Not running yet -> spawn automatically below
+  }
+
+  const pyExe = resolveSentinelPython();
+  if (!pyExe) return;
+
+  const port = parsedUrl.port || '8765';
+  const pyDir = path.dirname(pyExe);
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${pyDir}${path.delimiter}${process.env.PATH || ''}`,
+    HF_HUB_DISABLE_SYMLINKS_WARNING: '1',
+    HF_HUB_DISABLE_XET: '1',
+    OPENCV_LOG_LEVEL: 'ERROR',
+    OPENBLAS_NUM_THREADS: '1',
+  };
+  if (fs.existsSync('D:\\sentinel_cache')) {
+    childEnv.HF_HOME = childEnv.HF_HOME || 'D:\\sentinel_cache\\hf';
+    childEnv.TMP = childEnv.TMP || 'D:\\sentinel_cache\\tmp';
+    childEnv.TEMP = childEnv.TEMP || 'D:\\sentinel_cache\\tmp';
+  }
+
+  try {
+    console.info(`[Sentinel] Auto-starting background engine on ${parsedUrl.hostname}:${port}...`);
+    const child = spawn(pyExe, [scriptPath, '--host', parsedUrl.hostname, '--port', port], {
+      cwd: path.resolve(__dirname, 'sentinel_service'),
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    sentinelChild = child;
+
+    let stderrTail = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8').trim();
+      if (text) {
+        for (const line of text.split(/\r?\n/)) {
+          if (line.includes('[Sentinel API]')) console.info(line);
+        }
+      }
+    });
+
+    // Always drain stderr so Windows pipe buffer never blocks Python startup
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-600);
+    });
+
+    child.on('error', (err) => {
+      console.warn(`[Sentinel] Background engine unavailable (${err.message}); video calls remain unaffected.`);
+      if (sentinelChild === child) sentinelChild = null;
+    });
+
+    child.on('exit', (code) => {
+      if (code && code !== 0 && stderrTail.trim()) {
+        console.warn(`[Sentinel] Background engine exited (${code}): ${stderrTail.trim().split(/\r?\n/).slice(-3).join(' | ')}`);
+      }
+      if (sentinelChild === child) sentinelChild = null;
+    });
+  } catch (err) {
+    console.warn('[Sentinel] Failed to auto-start background engine:', err instanceof Error ? err.message : err);
+  }
+}
+
+function stopEmbeddedSentinel(): void {
+  if (sentinelChild && !sentinelChild.killed) {
+    try {
+      sentinelChild.kill();
+    } catch {
+      // Ignore cleanup errors on shutdown
+    }
+    sentinelChild = null;
+  }
+}
+
+process.on('exit', stopEmbeddedSentinel);
+process.on('SIGINT', () => {
+  stopEmbeddedSentinel();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopEmbeddedSentinel();
+  process.exit(0);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err instanceof Error ? err.message : err);
