@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
 
 const AVATAR_TONES = [
   'bg-[#ebe5fd] text-[#4c32b8]',
@@ -95,12 +94,14 @@ export function UserAvatar({
 export function CyberRescueLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
-      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#5b3fd4] text-white shadow-xs">
-        <ShieldCheck className="h-5 w-5" />
-      </div>
+      <img
+        src="/meesati-logo.png"
+        alt="MeeSati Logo"
+        className="h-10 w-10 object-contain shrink-0 select-none"
+      />
       {!compact && (
-        <span className="text-[17px] font-semibold tracking-tight text-[#1f1f24]">
-          CyberRescue
+        <span className="text-[18px] font-bold tracking-tight text-[#1f1f24]">
+          MeeSati
         </span>
       )}
     </div>

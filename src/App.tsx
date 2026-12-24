@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  Activity,
   Bell,
   Loader2,
   MessageCircle,
@@ -82,6 +83,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OutgoingWarningModal } from './components/OutgoingWarningModal';
 import { RiskAlertModal, type ActiveRiskPopup } from './components/RiskAlertModal';
 import { SettingsView } from './components/SettingsView';
+import { SentinelLabView } from './components/SentinelLabView';
 import {
   markCallBusyDoc,
   rejectIncomingCallDoc,
@@ -99,14 +101,109 @@ import {
   loadTrustStore,
   type TrustStoreState,
 } from './lib/trustScoreService';
+import {
+  loadUserIntentLogStore,
+  processIncrementalConversation,
+  resetAutoPauseForNewLogin,
+  resumeMonitoringForPair,
+  syncUserIntentLogToServer,
+  type UserIntentLogStore,
+} from './lib/conversationIntentEngine';
 
-type FrontendTab = 'chats' | 'contacts' | 'alerts' | 'settings';
+type FrontendTab = 'chats' | 'contacts' | 'alerts' | 'settings' | 'sentinel';
 
 const DEFAULT_SETTINGS: UiSecuritySettings = {
   chatRiskDetection: true,
   deepfakeDetection: true,
   threatNotifications: true,
 };
+
+const AI_TEST_CONTACT_UID = 'sentinel_ai_test_demo';
+const AI_TEST_CHAT_ID = 'demo_ai_test_chat';
+const AI_TEST_DEMO_VIDEO_URL = '/api/demo-media/ai-test-caller.mp4';
+
+const AI_TEST_CONTACT_2_UID = 'sentinel_ai_test_demo_2';
+const AI_TEST_CHAT_2_ID = 'demo_ai_test_chat_2';
+const AI_TEST_DEMO_VIDEO_2_URL = '/api/demo-media/ai-test-caller-2.mp4';
+
+interface DemoTestAccountConfig {
+  uid: string;
+  chatId: string;
+  videoUrl: string;
+  contact: UiContact;
+  previewText: string;
+  introMessages: UiMessage[];
+}
+
+const DEMO_TEST_ACCOUNTS: DemoTestAccountConfig[] = [
+  {
+    uid: AI_TEST_CONTACT_UID,
+    chatId: AI_TEST_CHAT_ID,
+    videoUrl: AI_TEST_DEMO_VIDEO_URL,
+    contact: {
+      id: AI_TEST_CONTACT_UID,
+      userId: '@ai_deepfake_demo',
+      displayName: 'AI Caller #1 (ทดสอบ Deepfake)',
+      roleLabel: 'บัญชีจำลองทดสอบคลิป AI #1',
+      emailLabel: 'สำหรับทดสอบระบบตรวจจับวิดีโอคอล',
+      photoURL: '',
+      statusText: 'กดปุ่มวิดีโอคอลเพื่อจำลองสายจากคลิป AI #1',
+      isOnline: true,
+      joinedLabel: 'บัญชีทดสอบในระบบ',
+    },
+    previewText: 'กดวิดีโอคอลเพื่อทดสอบคลิป AI #1',
+    introMessages: [
+      {
+        id: 'demo_ai_intro_1',
+        conversationId: AI_TEST_CHAT_ID,
+        senderId: AI_TEST_CONTACT_UID,
+        text: 'บัญชีทดสอบ #1 (คลิป AI #1) — กดปุ่มวิดีโอคอลด้านบนขวา ระบบจะส่งเฟรมวิดีโอเข้า Sentinel ด้วยเกณฑ์เดียวกับสายจริง 100%',
+        timeLabel: 'พร้อมทดสอบ',
+        status: 'read',
+        attachmentType: 'none',
+        riskLevel: 'safe',
+        detectionSource: 'rule_based',
+        detectionStatus: 'ok',
+        analysisStatus: 'analyzed_by_rules',
+      },
+    ],
+  },
+  {
+    uid: AI_TEST_CONTACT_2_UID,
+    chatId: AI_TEST_CHAT_2_ID,
+    videoUrl: AI_TEST_DEMO_VIDEO_2_URL,
+    contact: {
+      id: AI_TEST_CONTACT_2_UID,
+      userId: '@ai_test_clip2',
+      displayName: 'Test Caller #2 (ทดสอบคลิป 2)',
+      roleLabel: 'บัญชีจำลองทดสอบคลิป #2',
+      emailLabel: 'รองรับคลิป AI #2 หรือ test_clip_2.mp4',
+      photoURL: '',
+      statusText: 'กดปุ่มวิดีโอคอลเพื่อทดสอบคลิปที่ 2 (ใช้เกณฑ์ตรวจเท่ากัน)',
+      isOnline: true,
+      joinedLabel: 'บัญชีทดสอบในระบบ',
+    },
+    previewText: 'กดวิดีโอคอลเพื่อทดสอบคลิป #2',
+    introMessages: [
+      {
+        id: 'demo_ai_intro_2',
+        conversationId: AI_TEST_CHAT_2_ID,
+        senderId: AI_TEST_CONTACT_2_UID,
+        text: 'บัญชีทดสอบ #2 — กดปุ่มวิดีโอคอลเพื่อทดสอบกับคลิป AI ตัวที่ 2 (หรือวางไฟล์ชื่อ test_clip_2.mp4 ในโฟลเดอร์ tesa_cap_meter เพื่อทดสอบคลิปคนจริง/AI ของคุณเองได้เลย)',
+        timeLabel: 'พร้อมทดสอบ',
+        status: 'read',
+        attachmentType: 'none',
+        riskLevel: 'safe',
+        detectionSource: 'rule_based',
+        detectionStatus: 'ok',
+        analysisStatus: 'analyzed_by_rules',
+      },
+    ],
+  },
+];
+
+const DEMO_BY_CHAT_ID = new Map(DEMO_TEST_ACCOUNTS.map((d) => [d.chatId, d]));
+const DEMO_BY_UID = new Map(DEMO_TEST_ACCOUNTS.map((d) => [d.uid, d]));
 
 function CyberRescueApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -138,6 +235,15 @@ function CyberRescueApp() {
   const [callState, setCallState] = useState<CallStateSnapshot | null>(null);
   const [callElapsedSeconds, setCallElapsedSeconds] = useState(0);
   const [trustStore, setTrustStore] = useState<TrustStoreState>({ penaltiesByPeer: {} });
+  const [loginSessionId, setLoginSessionId] = useState<string>('');
+  const [intentLogStore, setIntentLogStore] = useState<UserIntentLogStore>({
+    version: 2,
+    ownerUid: '',
+    updatedAt: '',
+    pairs: {},
+  });
+  const demoCallTimerRef = useRef<number | null>(null);
+  const demoLocalStreamRef = useRef<MediaStream | null>(null);
   const [hybridResults, setHybridResults] = useState<Record<string, HybridAnalysisResult>>({});
   const [isCheckingOutgoing, setIsCheckingOutgoing] = useState(false);
   const [isSendingConfirmed, setIsSendingConfirmed] = useState(false);
@@ -197,6 +303,8 @@ function CyberRescueApp() {
         setCallState(null);
         setCallElapsedSeconds(0);
         setTrustStore({ penaltiesByPeer: {} });
+        setLoginSessionId('');
+        setIntentLogStore({ version: 2, ownerUid: '', updatedAt: '', pairs: {} });
         busyHandledRef.current.clear();
         attemptedDirLookupsRef.current.clear();
         analyzedKeysRef.current.clear();
@@ -211,7 +319,15 @@ function CyberRescueApp() {
       }
 
       setFirebaseUser(user);
+      const currentSessionId = user.metadata.lastSignInTime || `session_${Date.now()}`;
+      setLoginSessionId(currentSessionId);
       setTrustStore(loadTrustStore(user.uid));
+      const loadedIntent = loadUserIntentLogStore(user.uid);
+      const { nextStore: sessionCheckedIntent } = resetAutoPauseForNewLogin(
+        loadedIntent,
+        currentSessionId,
+      );
+      setIntentLogStore(sessionCheckedIntent);
       try {
         const bootstrapped = await ensureAccountAndSettings(user);
         setAccount(bootstrapped.account);
@@ -389,8 +505,9 @@ function CyberRescueApp() {
           .sort((a, b) => timestampToMillis(b.updatedAt) - timestampToMillis(a.updatedAt));
         setChats(list);
         setActiveChatId((prev) => {
+          if (DEMO_BY_CHAT_ID.has(prev)) return prev;
           if (prev && list.some((c) => c.chatId === prev)) return prev;
-          return list[0]?.chatId || '';
+          return list[0]?.chatId || AI_TEST_CHAT_ID;
         });
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'chats'),
@@ -433,7 +550,7 @@ function CyberRescueApp() {
 
   // Live listener: active chat messages (ordered chronologically)
   useEffect(() => {
-    if (!authReady || !uid || !activeChatId) {
+    if (!authReady || !uid || !activeChatId || DEMO_BY_CHAT_ID.has(activeChatId)) {
       setActiveMessagesDocs([]);
       return;
     }
@@ -622,56 +739,68 @@ function CyberRescueApp() {
       });
     }
 
-    return Array.from(map.values()).sort((a, b) =>
+    const sortedReal = Array.from(map.values()).sort((a, b) =>
       a.displayName.localeCompare(b.displayName, 'th'),
     );
+    return [...DEMO_TEST_ACCOUNTS.map((d) => d.contact), ...sortedReal];
   }, [friendships, chats, directoryCache, uid]);
 
   const friendsOnly: UiContact[] = useMemo(() => {
     const friendUids = new Set(
       friendships.map((f) => (f.userA === uid ? f.userB : f.userA)),
     );
-    return contacts.filter((c) => friendUids.has(c.id));
+    return contacts.filter((c) => DEMO_BY_UID.has(c.id) || friendUids.has(c.id));
   }, [contacts, friendships, uid]);
 
-  const uiConversations: UiConversation[] = useMemo(
-    () =>
-      chats.map((chat) => {
-        const otherUid = chat.participantA === uid ? chat.participantB : chat.participantA;
-        const ownReadMs = timestampToMillis(
-          chat.participantA === uid
-            ? chat.participantALastReadAt
-            : chat.participantBLastReadAt,
-        );
-        const updatedMs = timestampToMillis(chat.updatedAt);
-        const hasUnread =
-          Boolean(chat.lastMessage) &&
-          chat.lastMessageSenderId !== uid &&
-          updatedMs > ownReadMs;
+  const uiConversations: UiConversation[] = useMemo(() => {
+    const demoConvs: UiConversation[] = DEMO_TEST_ACCOUNTS.map((d) => ({
+      id: d.chatId,
+      contactId: d.uid,
+      lastMessage: d.previewText,
+      lastMessageTime: 'พร้อมทดสอบ',
+      lastMessageFromMe: false,
+      unreadCount: 0,
+      latestRiskLevel: 'safe',
+      protectionEnabled: chatProtectionsMap[d.chatId] ?? true,
+    }));
 
-        const storedRisk = chat.lastMessageRiskLevel || 'safe';
-        let latestRiskLevel = storedRisk;
-        if (storedRisk === 'safe' && chat.lastMessage) {
-          try {
-            latestRiskLevel = analyzeMessageRisk(chat.lastMessage).riskLevel;
-          } catch {
-            latestRiskLevel = 'safe';
-          }
+    const realConvs = chats.map((chat) => {
+      const otherUid = chat.participantA === uid ? chat.participantB : chat.participantA;
+      const ownReadMs = timestampToMillis(
+        chat.participantA === uid
+          ? chat.participantALastReadAt
+          : chat.participantBLastReadAt,
+      );
+      const updatedMs = timestampToMillis(chat.updatedAt);
+      const hasUnread =
+        Boolean(chat.lastMessage) &&
+        chat.lastMessageSenderId !== uid &&
+        updatedMs > ownReadMs;
+
+      const storedRisk = chat.lastMessageRiskLevel || 'safe';
+      let latestRiskLevel = storedRisk;
+      if (storedRisk === 'safe' && chat.lastMessage) {
+        try {
+          latestRiskLevel = analyzeMessageRisk(chat.lastMessage).riskLevel;
+        } catch {
+          latestRiskLevel = 'safe';
         }
+      }
 
-        return {
-          id: chat.chatId,
-          contactId: otherUid,
-          lastMessage: chat.lastMessage || 'เริ่มต้นการสนทนาใหม่',
-          lastMessageTime: formatRelativeDate(chat.updatedAt),
-          lastMessageFromMe: chat.lastMessageSenderId === uid,
-          unreadCount: hasUnread ? 1 : 0,
-          latestRiskLevel,
-          protectionEnabled: chatProtectionsMap[chat.chatId] ?? true,
-        };
-      }),
-    [chats, uid, chatProtectionsMap],
-  );
+      return {
+        id: chat.chatId,
+        contactId: otherUid,
+        lastMessage: chat.lastMessage || 'เริ่มต้นการสนทนาใหม่',
+        lastMessageTime: formatRelativeDate(chat.updatedAt),
+        lastMessageFromMe: chat.lastMessageSenderId === uid,
+        unreadCount: hasUnread ? 1 : 0,
+        latestRiskLevel,
+        protectionEnabled: chatProtectionsMap[chat.chatId] ?? true,
+      };
+    });
+
+    return [...demoConvs, ...realConvs];
+  }, [chats, uid, chatProtectionsMap]);
 
   const activeConversation = useMemo(
     () => uiConversations.find((c) => c.id === activeChatId) || null,
@@ -679,13 +808,17 @@ function CyberRescueApp() {
   );
 
   const activeContact = useMemo(() => {
+    const demo = DEMO_BY_CHAT_ID.get(activeChatId);
+    if (demo) return demo.contact;
     if (!activeChat) return null;
     const otherUid =
       activeChat.participantA === uid ? activeChat.participantB : activeChat.participantA;
     return contacts.find((c) => c.id === otherUid) || null;
-  }, [activeChat, contacts, uid]);
+  }, [activeChat, activeChatId, contacts, uid]);
 
   const activeMessages: UiMessage[] = useMemo(() => {
+    const demo = DEMO_BY_CHAT_ID.get(activeChatId);
+    if (demo) return demo.introMessages;
     if (!activeChat) return [];
     const otherLastReadMs = timestampToMillis(
       activeChat.participantA === uid
@@ -931,6 +1064,13 @@ function CyberRescueApp() {
   const handleStartChatWithContact = useCallback(
     async (otherUid: string) => {
       if (!uid || !otherUid || otherUid === uid) return;
+      const demo = DEMO_BY_UID.get(otherUid);
+      if (demo) {
+        setActiveChatId(demo.chatId);
+        setTab('chats');
+        setMobileShowRoom(true);
+        return;
+      }
       try {
         const chatId = await ensureChatRoom(uid, otherUid);
         setActiveChatId(chatId);
@@ -1158,6 +1298,19 @@ function CyberRescueApp() {
     [uid, uiProfile, account?.userId],
   );
 
+  const stopDemoCallResources = useCallback(() => {
+    if (demoCallTimerRef.current !== null) {
+      window.clearTimeout(demoCallTimerRef.current);
+      demoCallTimerRef.current = null;
+    }
+    if (demoLocalStreamRef.current) {
+      for (const track of demoLocalStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      demoLocalStreamRef.current = null;
+    }
+  }, []);
+
   const handleStartCall = useCallback(
     (callType: CallType) => {
       if (!auth.currentUser || !uid || !activeContact) return;
@@ -1173,9 +1326,74 @@ function CyberRescueApp() {
         callSessionRef.current.dispose();
         callSessionRef.current = null;
       }
+      stopDemoCallResources();
 
       setCallElapsedSeconds(0);
       setIncomingCall(null);
+
+      // Built-in Demo Test Callers: play real test video clip into remoteVideoRef
+      // so the real Sentinel GPU engine silently analyzes & evaluates it with identical criteria.
+      const demoAccount = DEMO_BY_UID.get(activeContact.id);
+      if (demoAccount) {
+        const demoCallId = `demo_call_${demoAccount.uid}_${Date.now()}`;
+        const effectiveType: CallType = 'video';
+        setCallState({
+          phase: 'calling',
+          callId: demoCallId,
+          callType: effectiveType,
+          direction: 'outgoing',
+          peerUid: activeContact.id,
+          peerName: activeContact.displayName,
+          peerPhotoURL: activeContact.photoURL,
+          localStream: null,
+          remoteStream: null,
+          remoteVideoUrl: demoAccount.videoUrl,
+          isMicMuted: false,
+          isCameraOff: false,
+          facingMode: 'user',
+          canSwitchCamera: false,
+          connectionState: 'connecting',
+          statusText: 'กำลังเชื่อมต่อสายทดสอบ...',
+          endReason: '',
+          errorText: '',
+          hasTurnServer: false,
+        });
+
+        const connectDemo = async () => {
+          let previewStream: MediaStream | null = null;
+          try {
+            if (navigator.mediaDevices?.getUserMedia) {
+              previewStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user' },
+                audio: false,
+              });
+              demoLocalStreamRef.current = previewStream;
+            }
+          } catch {
+            // Camera permission optional for AI test demo
+          }
+
+          demoCallTimerRef.current = window.setTimeout(() => {
+            demoCallTimerRef.current = null;
+            setCallState((prev) => {
+              if (!prev || prev.callId !== demoCallId || prev.phase === 'ended') {
+                return prev;
+              }
+              return {
+                ...prev,
+                phase: 'connected',
+                localStream: previewStream,
+                isCameraOff: !previewStream,
+                connectionState: 'connected',
+                statusText: 'เชื่อมต่อแล้ว',
+              };
+            });
+          }, 900);
+        };
+
+        void connectDemo();
+        return;
+      }
 
       const session = new WebRtcCallSession((snapshot) => {
         setCallState(snapshot);
@@ -1196,7 +1414,7 @@ function CyberRescueApp() {
         callType,
       });
     },
-    [uid, activeContact, callState, uiProfile.displayName, uiProfile.photoURL],
+    [uid, activeContact, callState, uiProfile.displayName, uiProfile.photoURL, stopDemoCallResources],
   );
 
   const handleAcceptIncomingCall = useCallback((call: CallDoc) => {
@@ -1229,16 +1447,47 @@ function CyberRescueApp() {
     if (session) {
       void session.hangUp('วางสายแล้ว');
     } else {
-      setCallState(null);
+      stopDemoCallResources();
+      setCallState((prev) =>
+        prev
+          ? {
+              ...prev,
+              phase: 'ended',
+              localStream: null,
+              remoteStream: null,
+              remoteVideoUrl: undefined,
+              connectionState: 'closed',
+              statusText: 'วางสายแล้ว',
+              endReason: 'วางสายแล้ว',
+            }
+          : null,
+      );
+    }
+  }, [stopDemoCallResources]);
+
+  const handleToggleCallMic = useCallback(() => {
+    if (callSessionRef.current) {
+      callSessionRef.current.toggleMic();
+    } else {
+      setCallState((prev) => (prev ? { ...prev, isMicMuted: !prev.isMicMuted } : prev));
     }
   }, []);
 
-  const handleToggleCallMic = useCallback(() => {
-    callSessionRef.current?.toggleMic();
-  }, []);
-
   const handleToggleCallCamera = useCallback(() => {
-    callSessionRef.current?.toggleCamera();
+    if (callSessionRef.current) {
+      callSessionRef.current.toggleCamera();
+    } else {
+      setCallState((prev) => {
+        if (!prev) return prev;
+        const nextOff = !prev.isCameraOff;
+        if (demoLocalStreamRef.current) {
+          for (const t of demoLocalStreamRef.current.getVideoTracks()) {
+            t.enabled = !nextOff;
+          }
+        }
+        return { ...prev, isCameraOff: nextOff };
+      });
+    }
   }, []);
 
   const handleSwitchCallCamera = useCallback(() => {
@@ -1250,9 +1499,10 @@ function CyberRescueApp() {
       callSessionRef.current.dispose();
       callSessionRef.current = null;
     }
+    stopDemoCallResources();
     setCallState(null);
     setCallElapsedSeconds(0);
-  }, []);
+  }, [stopDemoCallResources]);
 
   const handleDeepfakeCallConfirmed = useCallback(
     (alert: ConfirmedDeepfakeCallAlert) => {
@@ -1311,6 +1561,76 @@ function CyberRescueApp() {
     });
   }, []);
 
+  // Incremental Forward-Only Conversation Intent Analysis (token-efficient JSON log per user)
+  useEffect(() => {
+    if (!uid || !activeChatId || !activeContact || activeMessages.length === 0) return;
+    const hasDeepfakeHistory = (trustStore.penaltiesByPeer[activeContact.id] || []).length > 0;
+    setIntentLogStore((prevStore) => {
+      const normalizedStore =
+        prevStore.ownerUid === uid ? prevStore : loadUserIntentLogStore(uid);
+      const { changed, nextStore, pairLog } = processIncrementalConversation(normalizedStore, {
+        pairId: activeChatId,
+        peerUid: activeContact.id,
+        peerName: activeContact.displayName,
+        loginSessionId: loginSessionId || 'default',
+        hasDeepfakeHistory,
+        messages: activeMessages.map((m) => ({
+          id: m.id,
+          senderRole: m.senderId === 'me' ? 'self' : 'peer',
+          text: m.text,
+          timeLabel: m.timeLabel,
+        })),
+      });
+      if (changed) {
+        void syncUserIntentLogToServer(uid, pairLog);
+        return nextStore;
+      }
+      return prevStore;
+    });
+  }, [uid, activeChatId, activeContact, activeMessages, loginSessionId, trustStore]);
+
+  const activeIntentLog = useMemo(
+    () => (activeChatId ? intentLogStore.pairs[activeChatId] || null : null),
+    [intentLogStore, activeChatId],
+  );
+
+  const activePeerAutoPaused = Boolean(activeIntentLog?.rollingState.autoPauseMonitoring);
+
+  const handleResumeActiveMonitoring = useCallback(() => {
+    if (!activeChatId) return;
+    setIntentLogStore((prev) => resumeMonitoringForPair(prev, activeChatId));
+  }, [activeChatId]);
+
+  const activeContactTrust = useMemo(() => {
+    if (!activeContact) return undefined;
+    const highCount = activeMessages.filter(
+      (m) => m.senderId !== 'me' && m.riskLevel === 'high',
+    ).length;
+    const mediumCount = activeMessages.filter(
+      (m) => m.senderId !== 'me' && m.riskLevel === 'medium',
+    ).length;
+    return computeContactTrustScore(
+      trustStore,
+      activeContact.id,
+      { highCount, mediumCount },
+      activeIntentLog
+        ? {
+            trustPenalty: activeIntentLog.rollingState.trustPenalty,
+            positiveBonus: activeIntentLog.rollingState.positiveTrustBonus,
+            intentLabel: activeIntentLog.rollingState.intentLabel,
+            relationshipLabel: activeIntentLog.rollingState.relationshipLabel,
+            autoPaused: activeIntentLog.rollingState.autoPauseMonitoring,
+            severityLevel: activeIntentLog.rollingState.severityLevel,
+          }
+        : undefined,
+    );
+  }, [activeContact, activeMessages, trustStore, activeIntentLog]);
+
+  const deepfakeAlertHistory = useMemo(
+    () => listAllDeepfakeAlerts(trustStore),
+    [trustStore],
+  );
+
   if (!authReady) {
     return (
       <div className="h-dvh w-full bg-[#f4f4f8] flex items-center justify-center">
@@ -1340,30 +1660,12 @@ function CyberRescueApp() {
       ).length
     : 0;
 
-  const activeContactTrust = useMemo(() => {
-    if (!activeContact) return undefined;
-    const highCount = activeMessages.filter(
-      (m) => m.senderId !== 'me' && m.riskLevel === 'high',
-    ).length;
-    const mediumCount = activeMessages.filter(
-      (m) => m.senderId !== 'me' && m.riskLevel === 'medium',
-    ).length;
-    return computeContactTrustScore(trustStore, activeContact.id, {
-      highCount,
-      mediumCount,
-    });
-  }, [activeContact, activeMessages, trustStore]);
-
-  const deepfakeAlertHistory = useMemo(
-    () => listAllDeepfakeAlerts(trustStore),
-    [trustStore],
-  );
-
   const navItems: Array<{ id: FrontendTab; label: string; icon: typeof MessageCircle }> = [
     { id: 'chats', label: 'แชท', icon: MessageCircle },
     { id: 'contacts', label: 'ผู้ติดต่อ', icon: Users },
     { id: 'alerts', label: 'แจ้งเตือน', icon: ShieldAlert },
     { id: 'settings', label: 'ตั้งค่า', icon: Settings },
+    { id: 'sentinel', label: 'Sentinel Lab', icon: Activity },
   ];
 
   const hideMobileNav = tab === 'chats' && mobileShowRoom;
@@ -1478,7 +1780,7 @@ function CyberRescueApp() {
                   mobileShowRoom ? 'flex' : 'hidden md:flex'
                 }`}
               >
-                {activeChat && activeContact && activeConversation ? (
+                {(activeChat || DEMO_BY_CHAT_ID.has(activeChatId)) && activeContact && activeConversation ? (
                   <ChatRoomPane
                     contact={activeContact}
                     trustSummary={activeContactTrust}
@@ -1490,7 +1792,7 @@ function CyberRescueApp() {
                     onBack={() => setMobileShowRoom(false)}
                     onToggleInfoPanel={() => setShowInfoDrawer((v) => !v)}
                     onToggleChatProtection={() =>
-                      handleToggleConversationProtection(activeChat.chatId)
+                      handleToggleConversationProtection(activeChat?.chatId || activeChatId)
                     }
                     onOpenSettings={() => setTab('settings')}
                     onSendMessage={handleSendMessage}
@@ -1534,18 +1836,20 @@ function CyberRescueApp() {
               </div>
 
               {/* Column 3: Contact Info & Safety Inspector */}
-              {activeChat && activeContact && activeConversation && (
+              {(activeChat || DEMO_BY_CHAT_ID.has(activeChatId)) && activeContact && activeConversation && (
                 <div className="hidden lg:flex w-[276px] xl:w-[296px] shrink-0 h-full">
                   <ContactInfoPane
                     contact={activeContact}
                     trustSummary={activeContactTrust}
+                    intentLog={activeIntentLog}
                     aiProtectionEnabled={activeChatProtectionEnabled}
                     appProtectionEnabled={appChatRiskEnabled}
                     alertCount={activeRiskyCount}
                     latestRiskLevel={activeConversation.latestRiskLevel}
                     onToggleAiProtection={() =>
-                      handleToggleConversationProtection(activeChat.chatId)
+                      handleToggleConversationProtection(activeChat?.chatId || activeChatId)
                     }
+                    onResumeMonitoring={handleResumeActiveMonitoring}
                     onOpenAlerts={() => setTab('alerts')}
                     onOpenWarningPopup={() => openSampleWarningPopup()}
                   />
@@ -1553,19 +1857,21 @@ function CyberRescueApp() {
               )}
 
               {/* Slide-over Info Drawer on mobile/tablet */}
-              {showInfoDrawer && activeChat && activeContact && activeConversation && (
+              {showInfoDrawer && (activeChat || DEMO_BY_CHAT_ID.has(activeChatId)) && activeContact && activeConversation && (
                 <div className="lg:hidden fixed inset-0 z-40 flex justify-end bg-black/35 backdrop-blur-xs">
                   <div className="w-[300px] max-w-[90vw] h-full bg-white shadow-2xl">
                     <ContactInfoPane
                       contact={activeContact}
                       trustSummary={activeContactTrust}
+                      intentLog={activeIntentLog}
                       aiProtectionEnabled={activeChatProtectionEnabled}
                       appProtectionEnabled={appChatRiskEnabled}
                       alertCount={activeRiskyCount}
                       latestRiskLevel={activeConversation.latestRiskLevel}
                       onToggleAiProtection={() =>
-                        handleToggleConversationProtection(activeChat.chatId)
+                        handleToggleConversationProtection(activeChat?.chatId || activeChatId)
                       }
+                      onResumeMonitoring={handleResumeActiveMonitoring}
                       onOpenAlerts={() => {
                         setShowInfoDrawer(false);
                         setTab('alerts');
@@ -1719,13 +2025,15 @@ function CyberRescueApp() {
               }}
             />
           )}
+
+          {tab === 'sentinel' && <SentinelLabView />}
         </main>
 
         {/* Mobile Bottom Tab Bar */}
         {!hideMobileNav && (
           <nav
             aria-label="เมนูด้านล่าง"
-            className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-[#e8e8f0] grid grid-cols-4 items-center px-1"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-white/95 backdrop-blur-md border-t border-[#e8e8f0] grid grid-cols-5 items-center px-1"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -1785,7 +2093,7 @@ function CyberRescueApp() {
           incomingCall={incomingCall}
           callState={callState}
           elapsedSeconds={callElapsedSeconds}
-          deepfakeProtectionEnabled={securitySettings.deepfakeDetection}
+          deepfakeProtectionEnabled={securitySettings.deepfakeDetection && !activePeerAutoPaused}
           onDeepfakeConfirmed={handleDeepfakeCallConfirmed}
           onAcceptIncoming={handleAcceptIncomingCall}
           onRejectIncoming={handleRejectIncomingCall}

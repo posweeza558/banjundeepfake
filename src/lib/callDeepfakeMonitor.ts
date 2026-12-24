@@ -20,6 +20,27 @@ export interface DeepfakeFrameResponse {
   windowSize?: number;
   sustainedSec?: number;
   reasons?: string[];
+  modules?: {
+    spatial: number | null;
+    temporal: number | null;
+    frequency: number | null;
+    scene: number | null;
+  };
+  face?: {
+    bbox: [number, number, number, number];
+    landmarks: Array<[number, number]>;
+    yaw: number;
+    pitch: number;
+    brightness: number;
+    sharpness: number;
+    qualityOk: boolean;
+  } | null;
+  telemetry?: {
+    spatial?: Record<string, number>;
+    temporal?: Record<string, number>;
+    frequency?: Record<string, number>;
+    scene?: Record<string, number>;
+  };
   latencyMs?: number;
 }
 
@@ -43,7 +64,7 @@ export const DEEPFAKE_VERIFICATION_TIPS: readonly string[] = [
 export function captureVideoElementFrame(
   videoEl: HTMLVideoElement,
   canvas: HTMLCanvasElement,
-  maxWidth = 480,
+  maxWidth = 640,
 ): string | null {
   if (
     !videoEl ||
@@ -68,7 +89,7 @@ export function captureVideoElementFrame(
 
   try {
     ctx.drawImage(videoEl, 0, 0, w, h);
-    return canvas.toDataURL('image/jpeg', 0.8);
+    return canvas.toDataURL('image/jpeg', 0.9);
   } catch {
     return null;
   }

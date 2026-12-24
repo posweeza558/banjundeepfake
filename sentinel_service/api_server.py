@@ -234,6 +234,43 @@ class SentinelApiRuntime:
             sustained = (now - sess.first_suspect_ts) if sess.first_suspect_ts is not None else 0.0
             stage = "confirmed" if sess.confirmed else ("verifying" if sess.first_suspect_ts is not None else "monitoring")
 
+            fh, fw = frame_bgr.shape[:2]
+            fw_f = float(max(1, fw))
+            fh_f = float(max(1, fh))
+            face_payload = None
+            if roi is not None and roi.box is not None:
+                b = roi.box
+                lm_norm: list[list[float]] = []
+                if b.landmarks_5 is not None and len(b.landmarks_5) >= 5:
+                    for pt in b.landmarks_5[:5]:
+                        lm_norm.append([
+                            round(float(pt[0]) / fw_f, 4),
+                            round(float(pt[1]) / fh_f, 4),
+                        ])
+                face_payload = {
+                    "bbox": [
+                        round(float(b.x1) / fw_f, 4),
+                        round(float(b.y1) / fh_f, 4),
+                        round(float(b.x2) / fw_f, 4),
+                        round(float(b.y2) / fh_f, 4),
+                    ],
+                    "landmarks": lm_norm,
+                    "yaw": round(float(b.yaw), 1),
+                    "pitch": round(float(b.pitch), 1),
+                    "brightness": round(float(roi.brightness), 1),
+                    "sharpness": round(float(roi.sharpness), 1),
+                    "qualityOk": bool(roi.quality_ok),
+                }
+
+            def _clean_metrics(m: dict) -> dict[str, float]:
+                out: dict[str, float] = {}
+                for k, v in (m or {}).items():
+                    try:
+                        out[str(k)] = round(float(v), 3)
+                    except (TypeError, ValueError):
+                        pass
+                return out
+
             return {
                 "status": "ok",
                 "sessionId": session_id,
@@ -253,6 +290,13 @@ class SentinelApiRuntime:
                     "temporal": round(temporal_res.score, 1) if temporal_res.score is not None else None,
                     "frequency": round(freq_res.score, 1) if freq_res.score is not None else None,
                     "scene": round(scene_res.score, 1) if scene_res.score is not None else None,
+                },
+                "face": face_payload,
+                "telemetry": {
+                    "spatial": _clean_metrics(spatial_res.metrics),
+                    "temporal": _clean_metrics(temporal_res.metrics),
+                    "frequency": _clean_metrics(freq_res.metrics),
+                    "scene": _clean_metrics(scene_res.metrics),
                 },
                 "latencyMs": round((time.perf_counter() - t0) * 1000.0, 1),
             }

@@ -40,6 +40,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: ['.trycloudflare.com', '.free.pinggy.net', '.pinggy-free.link', '.pinggy.link', '.tunnelmole.net', '.lhr.life', '.loca.lt', 'localhost', '127.0.0.1'],
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

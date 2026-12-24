@@ -1,16 +1,20 @@
-import { Bell, ShieldAlert, ShieldCheck, ShieldOff, UserCheck, X } from 'lucide-react';
+import { useState } from 'react';
+import { Bell, Code2, ShieldAlert, ShieldCheck, ShieldOff, TrendingUp, UserCheck, X } from 'lucide-react';
 import type { UiContact, UiRiskLevel } from '../data/mockData';
 import type { ContactTrustSummary } from '../lib/trustScoreService';
+import { TACTIC_LABELS_TH, type PairIntentLog } from '../lib/conversationIntentEngine';
 import { UserAvatar } from './Common';
 
 interface ContactInfoPaneProps {
   contact: UiContact;
   trustSummary?: ContactTrustSummary;
+  intentLog?: PairIntentLog | null;
   aiProtectionEnabled: boolean;
   appProtectionEnabled: boolean;
   alertCount: number;
   latestRiskLevel: UiRiskLevel;
   onToggleAiProtection: () => void;
+  onResumeMonitoring?: () => void;
   onOpenAlerts: () => void;
   onOpenWarningPopup: () => void;
   onClose?: () => void;
@@ -26,15 +30,18 @@ const RISK_LABELS: Record<UiRiskLevel, { label: string; color: string }> = {
 export function ContactInfoPane({
   contact,
   trustSummary,
+  intentLog,
   aiProtectionEnabled,
   appProtectionEnabled,
   alertCount,
   latestRiskLevel,
   onToggleAiProtection,
+  onResumeMonitoring,
   onOpenAlerts,
   onOpenWarningPopup,
   onClose,
 }: ContactInfoPaneProps) {
+  const [showJsonLog, setShowJsonLog] = useState(false);
   const risk = RISK_LABELS[latestRiskLevel];
   const trustScore = trustSummary?.score ?? 100;
   const trustBarColor =
@@ -158,12 +165,125 @@ export function ContactInfoPane({
           <div className={`mt-1.5 text-[11px] font-medium ${trustTextColor}`}>
             {trustSummary?.label || 'น่าเชื่อถือสูง'}
           </div>
+          {trustSummary && trustSummary.positiveBonus > 0 && (
+            <p className="mt-1.5 text-[10.5px] text-[#067647] leading-snug">
+              ความสัมพันธ์ปลอดภัย ({trustSummary.relationshipLabel}) +{trustSummary.positiveBonus} คะแนน
+            </p>
+          )}
           {trustSummary && trustSummary.deepfakeAlertCount > 0 && (
-            <p className="mt-1.5 text-[10.5px] text-[#757584] leading-snug">
+            <p className="mt-1 text-[10.5px] text-[#b42318] leading-snug">
               พบสัญญาณภาพวิดีโอผิดปกติ {trustSummary.deepfakeAlertCount} เซสชัน (-{trustSummary.totalDeepfakePenalty} คะแนน)
             </p>
           )}
+          {trustSummary && trustSummary.intentPenalty > 0 && (
+            <p className="mt-1 text-[10.5px] text-[#b45309] leading-snug">
+              น้ำหนักพฤติกรรมหลายองค์ประกอบ (-{trustSummary.intentPenalty} คะแนน)
+            </p>
+          )}
+          {intentLog?.rollingState.autoPauseMonitoring && (
+            <div className="mt-2 rounded-xl bg-[#ecfdf3] border border-[#abefc6] px-2.5 py-2 text-[10.5px] text-[#067647] space-y-1">
+              <div className="font-semibold">พักการตรวจอัตโนมัติ (มั่นใจแล้ว)</div>
+              <p className="leading-snug text-[#067647]/90">
+                {intentLog.rollingState.autoPauseReason}
+              </p>
+              {onResumeMonitoring && (
+                <button
+                  type="button"
+                  onClick={onResumeMonitoring}
+                  className="text-[10px] font-semibold underline hover:no-underline"
+                >
+                  เปิดตรวจสอบใหม่ตอนนี้
+                </button>
+              )}
+            </div>
+          )}
         </div>
+
+        {/* Incremental Conversation Intent & Token-Saving JSON Log Card */}
+        {intentLog && (
+          <div className="rounded-2xl border border-[#ececf3] bg-[#fafafd] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5b3fd4]">
+                <TrendingUp className="h-3.5 w-3.5" />
+                <span>เป้าหมายบทสนทนา</span>
+              </span>
+              <span className="text-[10.5px] font-semibold text-[#666675] tabular-nums">
+                Stage {intentLog.rollingState.stage}/5 · {intentLog.rollingState.persuasionScore}%
+              </span>
+            </div>
+
+            <div className="text-[12px] font-medium text-[#1f1f24] leading-snug">
+              {intentLog.rollingState.intentLabel}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#5c5c69]">
+              <span>ความสัมพันธ์: <strong className="text-[#1f1f24]">{intentLog.rollingState.relationshipLabel}</strong></span>
+              <span className="tabular-nums text-[#5b3fd4] font-semibold">
+                {intentLog.rollingState.relationshipConfidence}%
+              </span>
+            </div>
+
+            <div className="text-[10.5px] text-[#666675]">
+              {intentLog.rollingState.severityLabel}
+            </div>
+
+            {intentLog.rollingState.tactics.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {intentLog.rollingState.tactics.slice(0, 5).map((t) => (
+                  <span
+                    key={t}
+                    className="px-2 py-0.5 rounded-full bg-[#fef3f2] text-[#b42318] text-[10px] font-medium"
+                  >
+                    {TACTIC_LABELS_TH[t] || t}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {intentLog.rollingState.stage > 0 && (
+              <p className="text-[10.5px] text-[#5c5c69] leading-snug">
+                <span className="font-semibold text-[#2a2a33]">คาดการณ์ขั้นถัดไป:</span>{' '}
+                {intentLog.rollingState.nextExpected}
+              </p>
+            )}
+
+            <div className="pt-1 border-t border-[#ececf3] flex items-center justify-between gap-2 text-[10px] text-[#757584]">
+              <span className="tabular-nums">
+                อ่านเดินหน้า {intentLog.totalProcessedMessages} · ประหยัดซ้ำ {intentLog.skippedReReadCount}
+                {intentLog.backReferenceCount > 0 ? ` · ย้อนเรฟ ${intentLog.backReferenceCount}` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowJsonLog((v) => !v)}
+                className="inline-flex items-center gap-1 text-[#5b3fd4] hover:text-[#4c32b8] font-semibold shrink-0"
+              >
+                <Code2 className="h-3 w-3" />
+                <span>{showJsonLog ? 'ซ่อน JSON' : 'JSON Log'}</span>
+              </button>
+            </div>
+
+            {showJsonLog && (
+              <pre className="mt-1 max-h-48 overflow-auto rounded-xl bg-[#181622] text-[#d6d3f0] p-2.5 text-[10px] leading-relaxed font-mono whitespace-pre-wrap break-all">
+                {JSON.stringify(
+                  {
+                    pairId: intentLog.pairId,
+                    cursor: {
+                      lastProcessedMessageId: intentLog.lastProcessedMessageId,
+                      totalProcessedMessages: intentLog.totalProcessedMessages,
+                      skippedReReadCount: intentLog.skippedReReadCount,
+                      backReferenceCount: intentLog.backReferenceCount,
+                      lastBackReferencedIds: intentLog.lastBackReferencedIds,
+                    },
+                    rollingState: intentLog.rollingState,
+                    latestBatches: intentLog.entries.slice(0, 3),
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            )}
+          </div>
+        )}
 
         <div>
           <div className="text-[11px] font-medium text-[#9898a6]">สถานะ</div>

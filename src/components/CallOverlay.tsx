@@ -152,6 +152,9 @@ export function CallOverlay({
     if (prevId && prevId !== activeCallId) {
       void endCallDeepfakeSession(prevId);
       activeMonitorCallIdRef.current = null;
+      setConfirmedToast(null);
+      setToastDismissed(false);
+      setTipIndex(0);
     }
     if (!activeCallId || activePhase === 'idle' || activePhase === 'ended') {
       if (activeMonitorCallIdRef.current) {
@@ -201,7 +204,15 @@ export function CallOverlay({
         return;
       }
 
-      const frameB64 = captureVideoElementFrame(videoEl, offscreenCanvas, 480);
+      // Guard against browser auto-pausing remote video element before capture
+      if (videoEl.paused && (videoEl.srcObject || videoEl.getAttribute('src'))) {
+        void videoEl.play().catch(() => {
+          videoEl.muted = true;
+          void videoEl.play().catch(() => undefined);
+        });
+      }
+
+      const frameB64 = captureVideoElementFrame(videoEl, offscreenCanvas, 640);
       if (!frameB64) {
         scheduleNext(750);
         return;
@@ -261,18 +272,45 @@ export function CallOverlay({
     }
   }, [callState?.localStream, activePhase, callState?.callType]);
 
-  // Bind remote MediaStream to remote audio/video elements
+  // Bind remote MediaStream (or demo AI video URL) to remote audio/video elements
   useEffect(() => {
-    const stream = callState?.remoteStream || null;
+    const remoteUrl = callState?.remoteVideoUrl || null;
     const vEl = remoteVideoRef.current;
-    if (vEl && vEl.srcObject !== stream) {
-      vEl.srcObject = stream;
+    if (vEl) {
+      if (remoteUrl) {
+        if (vEl.srcObject) {
+          vEl.srcObject = null;
+        }
+        if (!vEl.getAttribute('src') || vEl.getAttribute('src') !== remoteUrl) {
+          vEl.src = remoteUrl;
+          vEl.loop = true;
+          vEl.playsInline = true;
+          vEl.muted = false;
+          vEl.load();
+        }
+        if (activePhase === 'connected' && vEl.paused) {
+          void vEl.play().catch(() => {
+            vEl.muted = true;
+            void vEl.play().catch(() => undefined);
+          });
+        }
+      } else {
+        if (vEl.hasAttribute('src')) {
+          vEl.removeAttribute('src');
+          vEl.load();
+        }
+        const stream = callState?.remoteStream || null;
+        if (vEl.srcObject !== stream) {
+          vEl.srcObject = stream;
+        }
+      }
     }
     const aEl = remoteAudioRef.current;
+    const stream = remoteUrl ? null : (callState?.remoteStream || null);
     if (aEl && aEl.srcObject !== stream) {
       aEl.srcObject = stream;
     }
-  }, [callState?.remoteStream, activePhase, callState?.callType]);
+  }, [callState?.remoteStream, callState?.remoteVideoUrl, activePhase, callState?.callType]);
 
   // 1. Incoming Call Screen (shown over ANY tab in the app)
   if (showIncoming && incomingCall) {
@@ -391,8 +429,9 @@ export function CallOverlay({
   const isConnected = activePhase === 'connected';
   const hasRemoteVideo =
     isVideo &&
-    Boolean(callState.remoteStream) &&
-    callState.remoteStream!.getVideoTracks().some((t) => t.readyState === 'live');
+    (Boolean(callState.remoteVideoUrl) ||
+      (Boolean(callState.remoteStream) &&
+        callState.remoteStream!.getVideoTracks().some((t) => t.readyState === 'live')));
   const subtitle = isConnected
     ? formatCallDuration(elapsedSeconds)
     : callState.statusText || (activePhase === 'calling' ? 'กำลังโทรออก...' : 'กำลังเชื่อมต่อ...');

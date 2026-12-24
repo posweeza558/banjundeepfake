@@ -24,6 +24,7 @@ import {
   normalizeHandleInput,
 } from '../lib/cyberRescueService';
 import { CyberRescueLogo } from './Common';
+import { SystemPipelineDiagram } from './SystemPipelineDiagram';
 
 type AuthMode = 'login' | 'register';
 
@@ -245,7 +246,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated?: () => void }
   const isBusy = submitting || googleLoading;
 
   return (
-    <div className="min-h-screen w-full bg-[#f5f5f7] flex items-center justify-center p-4 sm:p-6 lg:p-10">
+    <div className="min-h-screen w-full bg-[#f5f5f7] flex flex-col items-center justify-start gap-6 p-4 sm:p-6 lg:p-10 overflow-y-auto">
       <div className="w-full max-w-[1040px] bg-white rounded-3xl border border-[#e6e6ec] shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Visual Side Panel */}
         <div className="hidden lg:flex lg:col-span-6 flex-col justify-between bg-[#f4f1fe] p-8 relative overflow-hidden border-r border-[#eae6f7]">
@@ -482,6 +483,11 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated?: () => void }
             สำหรับทดสอบแชท 2 บัญชี ให้เปิดหน้าเว็บนี้ในอีก Browser หรือหน้าต่างไม่ระบุตัวตน แล้วเข้าสู่ระบบด้วยบัญชีที่สอง
           </p>
         </div>
+      </div>
+
+      {/* End-to-End Deepfake + Intent Trend -> Trust Score Pipeline */}
+      <div className="w-full max-w-[1040px]">
+        <SystemPipelineDiagram />
       </div>
     </div>
   );

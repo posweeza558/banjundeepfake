@@ -28,6 +28,11 @@ export interface ContactTrustSummary {
   deepfakeAlertCount: number;
   totalDeepfakePenalty: number;
   latestDeepfakePenalty: DeepfakeCallPenaltyRecord | null;
+  intentPenalty: number;
+  positiveBonus: number;
+  intentLabel?: string;
+  relationshipLabel?: string;
+  autoPaused?: boolean;
 }
 
 export const DEFAULT_TRUST_SCORE = 100;
@@ -119,22 +124,44 @@ export function computeContactTrustScore(
   store: TrustStoreState,
   peerUid: string,
   chatRiskCounts?: { highCount?: number; mediumCount?: number },
+  intentContext?: {
+    trustPenalty?: number;
+    positiveBonus?: number;
+    intentLabel?: string;
+    relationshipLabel?: string;
+    autoPaused?: boolean;
+    severityLevel?: number;
+  },
 ): ContactTrustSummary {
   const penalties = store.penaltiesByPeer[peerUid] || [];
   const totalDeepfakePenalty = penalties.reduce((sum, item) => sum + Math.max(0, item.penalty), 0);
 
-  const highChatPenalty = Math.min(24, (chatRiskCounts?.highCount || 0) * 8);
-  const mediumChatPenalty = Math.min(9, (chatRiskCounts?.mediumCount || 0) * 3);
+  // Only count high-severity confirmed chat alerts as fallback if intent engine hasn't scored yet.
+  // Never deduct on mild single-word "medium" / "low" mentions to prevent erratic score drops!
+  const highChatPenalty = Math.min(20, (chatRiskCounts?.highCount || 0) * 8);
+  const intentPenalty = Math.max(0, Math.min(35, intentContext?.trustPenalty || 0));
+  const conversationPenalty =
+    intentContext !== undefined ? Math.max(intentPenalty, highChatPenalty) : highChatPenalty;
 
-  const rawScore = DEFAULT_TRUST_SCORE - totalDeepfakePenalty - highChatPenalty - mediumChatPenalty;
+  // Positive trust recovery from family/close relationship & sustained safe conversation
+  const positiveBonus = Math.max(0, Math.min(15, intentContext?.positiveBonus || 0));
+
+  // Base score starts at 85 for normal new contacts so positive relationship signals can visibly
+  // raise it up to 100 ("มั่นใจว่าคนรู้จัก/ครอบครัว"), while multi-factor scams drop it down!
+  const baseScore = 85;
+  const rawScore = baseScore + positiveBonus - totalDeepfakePenalty - conversationPenalty;
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
   let tier: ContactTrustSummary['tier'] = 'trusted';
-  let label = 'น่าเชื่อถือสูง';
+  let label = intentContext?.autoPaused
+    ? 'ยืนยันความน่าเชื่อถือแล้ว (พักการตรวจ)'
+    : score >= 95
+    ? 'น่าเชื่อถือสูงมาก'
+    : 'น่าเชื่อถือดี';
   if (score < 60) {
     tier = 'low';
     label = 'ความน่าเชื่อถือต่ำ (ควรตรวจสอบตัวตน)';
-  } else if (score < 85) {
+  } else if (score < 80) {
     tier = 'caution';
     label = 'ควรระมัดระวัง';
   }
@@ -146,6 +173,11 @@ export function computeContactTrustScore(
     deepfakeAlertCount: penalties.length,
     totalDeepfakePenalty,
     latestDeepfakePenalty: penalties[0] || null,
+    intentPenalty: conversationPenalty,
+    positiveBonus,
+    intentLabel: intentContext?.intentLabel,
+    relationshipLabel: intentContext?.relationshipLabel,
+    autoPaused: Boolean(intentContext?.autoPaused),
   };
 }
 

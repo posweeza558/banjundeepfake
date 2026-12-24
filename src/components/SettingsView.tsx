@@ -18,6 +18,7 @@ import {
   type UiUserProfile,
 } from '../data/mockData';
 import { UserAvatar } from './Common';
+import { SystemPipelineDiagram } from './SystemPipelineDiagram';
 
 interface SettingsViewProps {
   profile: UiUserProfile & { userId?: string };
@@ -554,6 +555,9 @@ export function SettingsView({
             )}
           </div>
         </form>
+
+        {/* End-to-End Deepfake + Intent Trend -> Trust Score Pipeline */}
+        <SystemPipelineDiagram compact />
       </div>
     </div>
   );

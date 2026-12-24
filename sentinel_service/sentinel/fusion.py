@@ -157,6 +157,10 @@ class TemporalScoreFusion:
                 synth_score = 0.85 * spatial.score + 0.15 * aux_max
             elif not real_sensor_ok and scene_score >= 38.0:
                 synth_score = 0.60 * spatial.score + 0.40 * scene_score
+            elif not real_sensor_ok and spatial.score >= 82.0 and p_head >= 70.0 and p_port >= 82.0:
+                # WebRTC/JPEG re-compression can lower background rigidity score even when no real
+                # CMOS sensor is confirmed and both head+portrait strongly indicate AI synthesis.
+                synth_score = 0.72 * spatial.score + 0.28 * max(scene_score, 40.0)
             else:
                 # Physical CMOS camera sensor verified in background + no Temporal/Frequency swap signs ->
                 # suppress domain-shift false positive on real laptop webcams!

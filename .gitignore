@@ -3,20 +3,38 @@ build/
 dist/
 coverage/
 .DS_Store
+Thumbs.db
 *.log
+
+# Environment & Secrets (NEVER commit API keys or credentials)
 .env
 .env.*
 !.env.example
 *.pem
 *.key
+*.secret*
+*credentials*.json
 serviceAccount*.json
 firebase-adminsdk*.json
 
-# Sentinel Python Deepfake Service caches & heavy model weights
-sentinel_service/**/__pycache__/
-sentinel_service/**/*.pyc
+# Local runtime logs & temporary demo QR cards
+data/user_logs/
+*_Demo_QR.png
+
+# Sentinel Python Deepfake Service caches, heavy model weights & media
+**/__pycache__/
+**/*.py[cod]
+.venv/
+venv/
 sentinel_service/models/
 sentinel_service/data/
 sentinel_service/reports/
 *.onnx
 *.onnx.data
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.mp4
+*.avi
+*.mov

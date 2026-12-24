@@ -13,7 +13,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const SENTINEL_API_URL = (process.env.SENTINEL_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
-const MODEL_NAME = 'gemini-3.5-flash-lite';
+const MODEL_NAME = (process.env.GEMINI_CHAT_MODEL || 'gemini-4-hydrogen').trim();
 const DEEPFAKE_VISION_MODEL = (process.env.DEEPFAKE_VISION_MODEL || 'gemini-2.5-flash').trim();
 const CLOUD_DF_MIN_INTERVAL_MS = 2200;
 const CLOUD_DF_WINDOW_SIZE = 4;
@@ -475,6 +475,114 @@ async function startServer(): Promise<void> {
         },
       })
     : null;
+
+  // --- Demo AI-Generated Video Streams for Built-In Deepfake Call Test Contacts ---
+  app.get('/api/demo-media/ai-test-caller.mp4', (_req: Request, res: Response) => {
+    const candidates = [
+      process.env.DEMO_AI_VIDEO_PATH?.trim(),
+      path.resolve(__dirname, 'public', 'demo-media', 'ai-test-caller.mp4'),
+      'C:\\Users\\user\\tesa_cap_meter\\gemini_generated_video (1).mp4',
+      'D:\\sentinel_cache\\demo\\ai-test-caller.mp4',
+    ].filter((p): p is string => Boolean(p));
+
+    const found = candidates.find((p) => fs.existsSync(p));
+    if (!found) {
+      res.status(404).json({ error: 'Demo AI test video not found on server' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(found);
+  });
+
+  app.get('/api/demo-media/ai-test-caller-2.mp4', (_req: Request, res: Response) => {
+    const candidates = [
+      process.env.DEMO_AI_VIDEO_2_PATH?.trim(),
+      'C:\\Users\\user\\tesa_cap_meter\\test_clip_2.mp4',
+      path.resolve(__dirname, 'public', 'demo-media', 'ai-test-caller-2.mp4'),
+      'C:\\Users\\user\\tesa_cap_meter\\gemini_generated_video (2).mp4',
+      'D:\\sentinel_cache\\demo\\ai-test-caller-2.mp4',
+    ].filter((p): p is string => Boolean(p));
+
+    const found = candidates.find((p) => fs.existsSync(p));
+    if (!found) {
+      res.status(404).json({ error: 'Demo test video #2 not found on server' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(found);
+  });
+
+  // --- Incremental Per-User Conversation Intent JSON Log Persistence (Token-Efficient) ---
+  const userLogsDir = fs.existsSync('D:\\sentinel_cache')
+    ? path.join('D:\\sentinel_cache', 'user_logs')
+    : path.resolve(__dirname, 'data', 'user_logs');
+
+  const sanitizeLogUid = (raw: string): string =>
+    raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+
+  app.post(
+    '/api/conversation-log/sync',
+    express.json({ limit: '256kb' }),
+    (req: Request, res: Response) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const safeUid = typeof body.ownerUid === 'string' ? sanitizeLogUid(body.ownerUid) : '';
+      const pairLog = body.pairLog as Record<string, unknown> | undefined;
+      const pairId =
+        pairLog && typeof pairLog.pairId === 'string' ? sanitizeLogUid(pairLog.pairId) : '';
+
+      if (!safeUid || !pairId || !pairLog) {
+        res.status(400).json({ status: 'error', message: 'Invalid conversation log payload' });
+        return;
+      }
+
+      try {
+        fs.mkdirSync(userLogsDir, { recursive: true });
+        const filePath = path.join(userLogsDir, `${safeUid}.json`);
+        let existing: { version: number; ownerUid: string; updatedAt: string; pairs: Record<string, unknown> } = {
+          version: 1,
+          ownerUid: safeUid,
+          updatedAt: new Date().toISOString(),
+          pairs: {},
+        };
+        if (fs.existsSync(filePath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as typeof existing;
+            if (parsed && typeof parsed === 'object' && parsed.pairs) {
+              existing = parsed;
+            }
+          } catch {
+            // Overwrite corrupted log cleanly
+          }
+        }
+        existing.updatedAt = new Date().toISOString();
+        existing.pairs[pairId] = pairLog;
+        fs.writeFileSync(filePath, JSON.stringify(existing, null, 2), 'utf8');
+        res.json({ status: 'ok', path: filePath, pairId });
+      } catch (err) {
+        console.warn('[ConversationLog] Failed to persist user JSON log:', err);
+        res.status(500).json({ status: 'error', message: 'Could not save conversation log' });
+      }
+    },
+  );
+
+  app.get('/api/conversation-log/:ownerUid', (req: Request, res: Response) => {
+    const safeUid = sanitizeLogUid(String(req.params.ownerUid || ''));
+    if (!safeUid) {
+      res.status(400).json({ status: 'error', message: 'Invalid ownerUid' });
+      return;
+    }
+    const filePath = path.join(userLogsDir, `${safeUid}.json`);
+    if (!fs.existsSync(filePath)) {
+      res.json({ version: 1, ownerUid: safeUid, pairs: {} });
+      return;
+    }
+    try {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.sendFile(filePath);
+    } catch {
+      res.status(500).json({ status: 'error', message: 'Could not read conversation log' });
+    }
+  });
 
   // --- Silent Video-Call Deepfake Detection Proxy (Local Sentinel GPU -> Cloud Gemini Fallback) ---
   // Mounted before the 16kb JSON parser so JPEG frames up to 512kb are accepted on this route only.

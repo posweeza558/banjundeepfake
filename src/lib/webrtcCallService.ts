@@ -74,6 +74,7 @@ export interface CallStateSnapshot {
   peerPhotoURL: string;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteVideoUrl?: string;
   isMicMuted: boolean;
   isCameraOff: boolean;
   facingMode: 'user' | 'environment';
